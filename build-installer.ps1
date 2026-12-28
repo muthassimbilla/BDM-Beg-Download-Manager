@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$Version = "3.1.1"
+$Version = "3.1.2"
 
 Write-Host "1/3 Publishing BDM 2.0 (.NET 8 Self-Contained win-x64)..." -ForegroundColor Cyan
 dotnet publish src/BDM/BDM.csproj -c Release -r win-x64 --self-contained true -o publish

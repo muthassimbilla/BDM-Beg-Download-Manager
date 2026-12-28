@@ -191,7 +191,7 @@ namespace BDM.Views
             if (DownloadListView.SelectedItem is DownloadItem item)
             {
                 if (File.Exists(item.SavePath))
-                    Process.Start("explorer.exe", $"/select,"{item.SavePath}"");
+                    Process.Start("explorer.exe", $"/select,\"{item.SavePath}\"");
                 else if (Directory.Exists(Path.GetDirectoryName(item.SavePath)))
                     Process.Start(new ProcessStartInfo(Path.GetDirectoryName(item.SavePath)!) { UseShellExecute = true });
             }
@@ -206,9 +206,7 @@ namespace BDM.Views
         private void BtnDelete_Click(object sender, RoutedEventArgs e)
         {
             if (DownloadListView.SelectedItem is not DownloadItem item) return;
-            var res = MessageBox.Show($"Remove '{item.FileName}' from list?
-
-Click YES to also delete the file from disk, NO to keep the file.",
+            var res = MessageBox.Show($"Remove '{item.FileName}' from list?\n\nClick YES to also delete the file from disk, NO to keep the file.",
                 "Remove Download", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (res == MessageBoxResult.Cancel) return;
             _engine.Delete(item, deleteFileFromDisk: res == MessageBoxResult.Yes);

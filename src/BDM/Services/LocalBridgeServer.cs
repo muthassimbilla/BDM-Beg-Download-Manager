@@ -91,7 +91,7 @@ namespace BDM.Services
                 string path = ctx.Request.Url?.AbsolutePath ?? "/";
                 if (path == "/api/ping")
                 {
-                    await WriteJsonAsync(ctx.Response, 200, new { ok = true, app = "BDM", version = "3.1.1" });
+                    await WriteJsonAsync(ctx.Response, 200, new { ok = true, app = "BDM", version = "3.1.2" });
                 }
                 else if (path == "/api/focus")
                 {

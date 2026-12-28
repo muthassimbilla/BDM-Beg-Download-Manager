@@ -22,9 +22,7 @@ namespace BDM.Views
 
         private void BtnAddAll_Click(object sender, RoutedEventArgs e)
         {
-            var lines = TxtUrls.Text.Split(new[] { '
-', '
-' }, StringSplitOptions.RemoveEmptyEntries);
+            var lines = TxtUrls.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             var urls = new List<string>();
             foreach (var raw in lines)
             {

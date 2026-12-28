@@ -68,7 +68,7 @@ namespace BDM.Services
 
             try
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $""{folder}"") { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
             }
             catch { }
 

@@ -99,9 +99,9 @@ namespace BDM.Services
             Directory.CreateDirectory(folder);
             var outTemplate = Path.Combine(folder, "%(title).120B.%(ext)s");
 
-            var args = $"--newline --no-playlist --ffmpeg-location "{_toolsDir}" " +
-                       $"-f "bestvideo+bestaudio/best" --merge-output-format mp4 " +
-                       $"-o "{outTemplate}" "{item.Url}"";
+            var args = $"--newline --no-playlist --ffmpeg-location \"{_toolsDir}\" " +
+                       $"-f \"bestvideo+bestaudio/best\" --merge-output-format mp4 " +
+                       $"-o \"{outTemplate}\" \"{item.Url}\"";
 
             var psi = new ProcessStartInfo
             {
@@ -134,7 +134,7 @@ namespace BDM.Services
                 var line = await proc.StandardOutput.ReadLineAsync(ct);
                 if (string.IsNullOrWhiteSpace(line)) continue;
 
-                if (line.Contains("[Merger] Merging formats into ""))
+                if (line.Contains("[Merger] Merging formats into \""))
                 {
                     int start = line.IndexOf('"') + 1;
                     int end = line.LastIndexOf('"');
@@ -180,8 +180,7 @@ namespace BDM.Services
             if (proc.ExitCode != 0 && !ct.IsCancellationRequested)
             {
                 var err = await proc.StandardError.ReadToEndAsync();
-                throw new Exception(string.IsNullOrWhiteSpace(err) ? $"Media engine exited ({proc.ExitCode})" : err.Split('
-')[0]);
+                throw new Exception(string.IsNullOrWhiteSpace(err) ? $"Media engine exited ({proc.ExitCode})" : err.Split('\n')[0]);
             }
 
             if (!string.IsNullOrWhiteSpace(finalDestination) && File.Exists(finalDestination))
