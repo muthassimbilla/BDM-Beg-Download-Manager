@@ -1,0 +1,52 @@
+<Window x:Class="BDM.Views.AddUrlDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Add New Download" Height="350" Width="550" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Icon="/Assets/icon.ico"
+        Background="{DynamicResource BgWindow}" Foreground="{DynamicResource TextPrimary}">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Direct File, HLS (.m3u8), or Video URL (YouTube, Facebook, etc.)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,5" />
+        <DockPanel Grid.Row="1" Margin="0,0,0,12">
+            <Button DockPanel.Dock="Right" Content="Probe" Click="BtnProbe_Click" Style="{StaticResource GhostButton}" Margin="8,0,0,0" />
+            <TextBox x:Name="TxtUrl" Style="{StaticResource ModernTextBox}" />
+        </DockPanel>
+
+        <Grid Grid.Row="2" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="120" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,10,0">
+                <TextBlock Text="File Name (auto-detected if blank)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,5" />
+                <TextBox x:Name="TxtFileName" Style="{StaticResource ModernTextBox}" />
+            </StackPanel>
+            <StackPanel Grid.Column="1">
+                <TextBlock Text="Threads (1-16)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,5" />
+                <TextBox x:Name="TxtSegments" Style="{StaticResource ModernTextBox}" Text="8" />
+            </StackPanel>
+        </Grid>
+
+        <StackPanel Grid.Row="3" Margin="0,0,0,12">
+            <TextBlock Text="Save Folder" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,5" />
+            <TextBox x:Name="TxtFolder" Style="{StaticResource ModernTextBox}" />
+        </StackPanel>
+
+        <TextBlock x:Name="LblProbeInfo" Grid.Row="4" FontSize="12" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+
+        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Add to Queue" Click="BtnQueue_Click" Style="{StaticResource GhostButton}" Margin="0,0,8,0" />
+            <Button Content="Cancel" Click="BtnCancel_Click" Style="{StaticResource GhostButton}" Margin="0,0,8,0" />
+            <Button Content="Start Download" Click="BtnStart_Click" Style="{StaticResource PrimaryButton}" />
+        </StackPanel>
+    </Grid>
+</Window>

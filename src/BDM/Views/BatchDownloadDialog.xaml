@@ -1,0 +1,30 @@
+<Window x:Class="BDM.Views.BatchDownloadDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Batch Download &amp; Wildcard Grabber" Height="420" Width="560" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Icon="/Assets/icon.ico"
+        Background="{DynamicResource BgWindow}" Foreground="{DynamicResource TextPrimary}">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Paste one URL per line, or use wildcard pattern like https://site.com/file[01-10].zip"
+                   FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,8" TextWrapping="Wrap" />
+
+        <TextBox x:Name="TxtUrls" Grid.Row="1" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                 Style="{StaticResource ModernTextBox}" Margin="0,0,0,12" />
+
+        <CheckBox x:Name="ChkStartNow" Grid.Row="2" Content="Start downloading immediately (respects Max Concurrent Queue)"
+                  IsChecked="True" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12" />
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Cancel" Click="BtnCancel_Click" Style="{StaticResource GhostButton}" Margin="0,0,8,0" />
+            <Button Content="Add All to BDM" Click="BtnAddAll_Click" Style="{StaticResource PrimaryButton}" />
+        </StackPanel>
+    </Grid>
+</Window>

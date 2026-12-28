@@ -1,0 +1,251 @@
+<Window x:Class="BDM.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BDM — Beg Download Manager v3.1" Height="680" Width="1160" MinHeight="540" MinWidth="940"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BgWindow}"
+        Foreground="{DynamicResource TextPrimary}"
+        Icon="/Assets/icon.ico"
+        Closing="Window_Closing">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="38" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="8" />
+    </WindowChrome.WindowChrome>
+
+    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" Background="{DynamicResource BgWindow}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="38" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="30" />
+            </Grid.RowDefinitions>
+
+            <!-- Row 0: Custom Titlebar -->
+            <Grid Grid.Row="0" Background="{DynamicResource BgSidebar}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Image Source="/Assets/icon.png" Width="20" Height="20" Margin="0,0,8,0" />
+                    <TextBlock Text="BDM" FontWeight="Bold" FontSize="14" VerticalAlignment="Center" />
+                    <TextBlock Text="— Beg Download Manager" FontSize="12" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                    <Border Background="{DynamicResource BgSurface}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0">
+                        <TextBlock Text="v3.1.0" FontSize="10" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="☀/🌙" ToolTip="Switch Dark / Light Theme" Click="BtnTheme_Click" Style="{StaticResource TitleBarButton}" />
+                    <Button Content="─" Click="BtnMinimize_Click" Style="{StaticResource TitleBarButton}" />
+                    <Button Content="☐" Click="BtnMaximize_Click" Style="{StaticResource TitleBarButton}" />
+                    <Button Content="✕" Click="BtnClose_Click" Style="{StaticResource TitleBarButton}" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Row 1: Classic IDM Menu Bar -->
+            <Menu Grid.Row="1" Background="{DynamicResource BgSurface}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,1" Padding="6,2">
+                <MenuItem Header="_Tasks">
+                    <MenuItem Header="Add new download..." Click="BtnAddUrl_Click" />
+                    <MenuItem Header="Add batch download..." Click="BtnBatch_Click" />
+                    <Separator />
+                    <MenuItem Header="Exit BDM" Click="MenuExit_Click" />
+                </MenuItem>
+                <MenuItem Header="_File">
+                    <MenuItem Header="Open file / Details" Click="BtnDetails_Click" />
+                    <MenuItem Header="Open containing folder" Click="BtnOpenFolder_Click" />
+                    <MenuItem Header="Remove selected" Click="BtnDelete_Click" />
+                </MenuItem>
+                <MenuItem Header="_Downloads">
+                    <MenuItem Header="Resume" Click="BtnResume_Click" />
+                    <MenuItem Header="Stop / Pause" Click="BtnPause_Click" />
+                    <MenuItem Header="Stop All" Click="BtnStopAll_Click" />
+                    <MenuItem Header="Refresh Expired Address..." Click="BtnRefreshLink_Click" />
+                    <Separator />
+                    <MenuItem Header="Delete all completed" Click="BtnDeleteCompleted_Click" />
+                    <MenuItem Header="Scheduler &amp; Queue..." Click="BtnScheduler_Click" />
+                    <MenuItem Header="Options / Settings..." Click="BtnSettings_Click" />
+                </MenuItem>
+                <MenuItem Header="_View">
+                    <MenuItem Header="Toggle Dark / Light Theme" Click="BtnTheme_Click" />
+                </MenuItem>
+                <MenuItem Header="_Help">
+                    <MenuItem Header="Setup Video Engine (yt-dlp + FFmpeg)" Click="BtnMediaTools_Click" />
+                    <MenuItem Header="Install Browser Extension" Click="BtnExtension_Click" />
+                    <MenuItem Header="Check for Updates (Velopack)" Click="BtnUpdate_Click" />
+                </MenuItem>
+            </Menu>
+
+            <!-- Row 2: Iconic IDM Big Toolbar (Icon on top, label below) -->
+            <Border Grid.Row="2" Background="{DynamicResource BgSidebar}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="8,6">
+                <DockPanel>
+                    <TextBox x:Name="TxtSearch" DockPanel.Dock="Right" Width="195" VerticalAlignment="Center"
+                             Style="{StaticResource ModernTextBox}" ToolTip="Filter downloads..."
+                             TextChanged="TxtSearch_TextChanged" Margin="8,0,4,0" />
+
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Click="BtnAddUrl_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="➕" FontSize="17" HorizontalAlignment="Center" />
+                                <TextBlock Text="Add URL" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="BtnResume_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="▶" FontSize="17" Foreground="{DynamicResource SuccessBrush}" HorizontalAlignment="Center" />
+                                <TextBlock Text="Resume" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="BtnPause_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="⏹" FontSize="17" Foreground="{DynamicResource WarningBrush}" HorizontalAlignment="Center" />
+                                <TextBlock Text="Stop" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="BtnStopAll_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="⏸" FontSize="17" HorizontalAlignment="Center" />
+                                <TextBlock Text="Stop All" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="BtnDelete_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="🗑" FontSize="17" Foreground="{DynamicResource DangerBrush}" HorizontalAlignment="Center" />
+                                <TextBlock Text="Delete" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="BtnDeleteCompleted_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="🧹" FontSize="17" HorizontalAlignment="Center" />
+                                <TextBlock Text="Clear Done" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="BtnRefreshLink_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="🔁" FontSize="17" HorizontalAlignment="Center" />
+                                <TextBlock Text="Refresh" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="BtnBatch_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="⚡" FontSize="17" HorizontalAlignment="Center" />
+                                <TextBlock Text="Batch" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="BtnScheduler_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="⏰" FontSize="17" HorizontalAlignment="Center" />
+                                <TextBlock Text="Scheduler" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="BtnSettings_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="⚙" FontSize="17" HorizontalAlignment="Center" />
+                                <TextBlock Text="Options" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnMediaTools" Click="BtnMediaTools_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="🎬" FontSize="17" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="TxtMediaLabel" Text="Video Engine" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="BtnExtension_Click" Style="{StaticResource IdmToolButton}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="🧩" FontSize="17" HorizontalAlignment="Center" />
+                                <TextBlock Text="Extension" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Row 3: Classic IDM Split Pane (Left Category Tree + Right Tabular Download Grid) -->
+            <Grid Grid.Row="3">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="215" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Category Panel -->
+                <Border Grid.Column="0" Background="{DynamicResource BgSidebar}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,1,0" Padding="10">
+                    <DockPanel>
+                        <Button x:Name="BtnUpdate" DockPanel.Dock="Bottom" Content="🔄 Check for Updates" Click="BtnUpdate_Click" Style="{StaticResource GhostButton}" Margin="0,8,0,0" />
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <TextBlock Text="CATEGORIES (AUTO-SORTED)" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMuted}" Margin="8,2,0,6" />
+                                <RadioButton Content="📁 All Downloads" Tag="All" IsChecked="True" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                                <RadioButton Content="    💻 Programs" Tag="Programs" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                                <RadioButton Content="    🎬 Videos" Tag="Videos" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                                <RadioButton Content="    🎵 Audio" Tag="Audio" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                                <RadioButton Content="    🖼 Photos" Tag="Photos" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                                <RadioButton Content="    📄 Documents" Tag="Documents" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                                <RadioButton Content="    📦 Compressed" Tag="Compressed" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                                <RadioButton Content="    📎 General" Tag="General" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+
+                                <TextBlock Text="STATUS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMuted}" Margin="8,14,0,6" />
+                                <RadioButton Content="⏳ Unfinished" Tag="Active" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                                <RadioButton Content="✅ Finished" Tag="Completed" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+
+                <!-- Right Classic IDM Multi-Column Table -->
+                <ListView x:Name="DownloadListView" Grid.Column="1" Background="{DynamicResource BgWindow}" BorderThickness="0"
+                          Foreground="{DynamicResource TextPrimary}" SelectionMode="Single"
+                          MouseDoubleClick="DownloadListView_DoubleClick">
+                    <ListView.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Resume Download" Click="BtnResume_Click" />
+                            <MenuItem Header="Stop / Pause" Click="BtnPause_Click" />
+                            <MenuItem Header="Refresh Download Address..." Click="BtnRefreshLink_Click" />
+                            <MenuItem Header="Show Progress Window" Click="BtnDetails_Click" />
+                            <Separator />
+                            <MenuItem Header="Open Containing Folder" Click="BtnOpenFolder_Click" />
+                            <MenuItem Header="Copy URL" Click="MenuCopyUrl_Click" />
+                            <Separator />
+                            <MenuItem Header="Delete..." Click="BtnDelete_Click" />
+                        </ContextMenu>
+                    </ListView.ContextMenu>
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="File Name" Width="260">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,3">
+                                            <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <ProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" Height="4" Margin="0,3,0,0" Style="{StaticResource ModernProgressBar}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Header="Category" Width="90" DisplayMemberBinding="{Binding Category}" />
+                            <GridViewColumn Header="Size" Width="135" DisplayMemberBinding="{Binding SizeDisplay}" />
+                            <GridViewColumn Header="Status" Width="135" DisplayMemberBinding="{Binding StatusDisplay}" />
+                            <GridViewColumn Header="Time Left" Width="85" DisplayMemberBinding="{Binding EtaDisplay}" />
+                            <GridViewColumn Header="Transfer Rate" Width="105">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding SpeedDisplay}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Header="Last Try Date" Width="105" DisplayMemberBinding="{Binding LastTryDisplay}" />
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+            </Grid>
+
+            <!-- Row 4: Status Bar -->
+            <Border Grid.Row="4" Background="{DynamicResource BgSidebar}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="12,0">
+                <DockPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="LblBridgeStatus" DockPanel.Dock="Right" Text="Browser Bridge: Online" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" />
+                    <TextBlock x:Name="LblGlobalSpeed" Text="Ready" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" />
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

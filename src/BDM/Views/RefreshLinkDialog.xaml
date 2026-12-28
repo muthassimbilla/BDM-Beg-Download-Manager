@@ -1,0 +1,36 @@
+<Window x:Class="BDM.Views.RefreshLinkDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Refresh Expired Download Link" Height="290" Width="540" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Icon="/Assets/icon.ico"
+        Background="{DynamicResource BgWindow}" Foreground="{DynamicResource TextPrimary}">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Paste a fresh download URL to resume this file without losing progress:" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,10" />
+
+        <StackPanel Grid.Row="1" Margin="0,0,0,10">
+            <TextBlock Text="New Download URL" FontSize="11.5" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,4" />
+            <TextBox x:Name="TxtNewUrl" Style="{StaticResource ModernTextBox}" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="2" Margin="0,0,0,10">
+            <TextBlock Text="Updated Cookies (optional)" FontSize="11.5" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,4" />
+            <TextBox x:Name="TxtCookies" Style="{StaticResource ModernTextBox}" />
+        </StackPanel>
+
+        <Button Grid.Row="3" Content="🌐 Open Source Page in Browser" Click="BtnOpenPage_Click" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Cancel" Click="BtnCancel_Click" Style="{StaticResource GhostButton}" Margin="0,0,8,0" />
+            <Button Content="Update &amp; Resume" Click="BtnApply_Click" Style="{StaticResource PrimaryButton}" />
+        </StackPanel>
+    </Grid>
+</Window>

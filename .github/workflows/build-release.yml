@@ -1,0 +1,186 @@
+name: Build BDM (Beg Download Manager)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+concurrency:
+  group: bdm-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract version from csproj
+        id: version
+        shell: bash
+        run: |
+          VER=$(grep -oE '<Version>[^<]+' src/BDM/BDM.csproj | sed 's/<Version>//')
+          echo "value=${VER}" >> $GITHUB_OUTPUT
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Cache NuGet packages & Velopack CLI (Ultra-Fast Build)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nuget/packages
+            ~/.dotnet/tools
+          key: win-dotnet8-vpk12161-${{ hashFiles('src/BDM/BDM.csproj') }}
+          restore-keys: |
+            win-dotnet8-vpk12161-
+
+      - name: Publish & Pack Velopack Installer (with error log capture)
+        id: build_step
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $ver = "${{ steps.version.outputs.value }}"
+          $logFile = "BDM-v$ver-Build-Error.txt"
+
+          "=== BDM (Beg Download Manager) Build Log ===" | Out-File $logFile -Encoding UTF8
+          "Project : BDM — Beg Download Manager" | Add-Content $logFile
+          "Version : v$ver" | Add-Content $logFile
+          "Branch  : ${{ github.ref_name }}" | Add-Content $logFile
+          "Commit  : ${{ github.sha }}" | Add-Content $logFile
+          "Run URL : ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" | Add-Content $logFile
+          "Time UTC: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss UTC')" | Add-Content $logFile
+          "============================================" | Add-Content $logFile
+
+          Write-Host ">>> Step 1/3: Publishing BDM (.NET 8 Self-Contained win-x64)..." -ForegroundColor Cyan
+          dotnet publish src/BDM/BDM.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -p:DebugSymbols=false -p:PublishReadyToRun=false -o publish *>&1 | Tee-Object -FilePath $logFile -Append
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "dotnet publish failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+
+          Write-Host ">>> Step 2/3: Checking Velopack CLI (vpk 1.2.161)..." -ForegroundColor Cyan
+          if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) {
+            dotnet tool install -g vpk --version 1.2.161 *>&1 | Tee-Object -FilePath $logFile -Append
+          }
+
+          Write-Host ">>> Step 3/3: Packing Velopack Installer..." -ForegroundColor Cyan
+          vpk pack -u BDM -v $ver -p publish -e BDM.exe --icon src/BDM/Assets/icon.ico --splashImage src/BDM/Assets/splash.png --packTitle "BDM — Beg Download Manager" -o Releases *>&1 | Tee-Object -FilePath $logFile -Append
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "vpk pack failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+
+          Compress-Archive -Path extension/* -DestinationPath "Releases/BDM-v$ver-Chrome-Extension.zip" -Force
+
+      - name: Upload Build Artifacts (3-day retention to save storage)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BDM-v${{ steps.version.outputs.value }}-Windows
+          path: Releases/
+          retention-days: 3
+
+      - name: Publish GitHub Release (on tag push)
+        if: success() && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: BDM — Beg Download Manager v${{ steps.version.outputs.value }}
+          files: Releases/*
+
+      - name: Send Build Files to Telegram (On Success)
+        if: success() && env.TG_TOKEN != '' && env.TG_CHAT != ''
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.version.outputs.value }}"
+          $runUrl = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          $setupExe = Get-ChildItem -Path Releases -Filter "*Setup.exe" | Select-Object -First 1
+          $extZip   = Get-ChildItem -Path Releases -Filter "*Chrome-Extension.zip" | Select-Object -First 1
+
+          $msg = "✅ <b>BDM — Beg Download Manager v$ver</b>`nBuild Succeeded!`n🔗 <a href=`"$runUrl`">View Build &amp; Artifacts</a>"
+          curl.exe -s -X POST "https://api.telegram.org/bot$env:TG_TOKEN/sendMessage" `
+            -d "chat_id=$env:TG_CHAT" `
+            -d "parse_mode=HTML" `
+            --data-urlencode "text=$msg" | Out-Null
+
+          if ($extZip) {
+            curl.exe -s -X POST "https://api.telegram.org/bot$env:TG_TOKEN/sendDocument" `
+              -F "chat_id=$env:TG_CHAT" `
+              -F "document=@$($extZip.FullName)" `
+              -F "caption=🧩 BDM (Beg Download Manager) v$ver — Chrome/Edge Extension" | Out-Null
+          }
+
+          if ($setupExe) {
+            $sizeMB = [math]::Round($setupExe.Length / 1MB, 2)
+            if ($setupExe.Length -le 49MB) {
+              curl.exe -s -X POST "https://api.telegram.org/bot$env:TG_TOKEN/sendDocument" `
+                -F "chat_id=$env:TG_CHAT" `
+                -F "document=@$($setupExe.FullName)" `
+                -F "caption=💿 BDM (Beg Download Manager) v$ver — Velopack Setup ($sizeMB MB)" | Out-Null
+            } else {
+              $note = "📦 Installer ($($setupExe.Name), $sizeMB MB) exceeds Telegram 50 MB bot limit.`nDownload directly from GitHub Actions Artifacts:`n$runUrl"
+              curl.exe -s -X POST "https://api.telegram.org/bot$env:TG_TOKEN/sendMessage" `
+                -d "chat_id=$env:TG_CHAT" `
+                --data-urlencode "text=$note" | Out-Null
+            }
+          }
+
+      - name: Send Error .txt Log to Telegram (On Failure)
+        if: failure() && env.TG_TOKEN != '' && env.TG_CHAT != ''
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.version.outputs.value }}"
+          $logFile = "BDM-v$ver-Build-Error.txt"
+          if (-not (Test-Path $logFile)) {
+            "Project: BDM — Beg Download Manager`nVersion: v$ver`nBuild failed before log creation." | Out-File $logFile -Encoding UTF8
+          }
+          $caption = "❌ Build Failed!`nProject: BDM — Beg Download Manager`nVersion: v$ver`nBranch: ${{ github.ref_name }}"
+          curl.exe -s -X POST "https://api.telegram.org/bot$env:TG_TOKEN/sendDocument" `
+            -F "chat_id=$env:TG_CHAT" `
+            -F "document=@$logFile" `
+            -F "caption=$caption" | Out-Null
+
+      - name: Auto-Delete Failed Builds & Old Artifacts (Save Storage)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $repo = "${{ github.repository }}"
+          $currentRunId = [long]"${{ github.run_id }}"
+
+          # 1. Delete all previous FAILED or CANCELLED workflow runs
+          try {
+            $runsJson = gh api "repos/$repo/actions/runs?per_page=50" | ConvertFrom-Json
+            foreach ($r in $runsJson.workflow_runs) {
+              if ($r.id -ne $currentRunId -and ($r.conclusion -eq "failure" -or $r.conclusion -eq "cancelled")) {
+                Write-Host "Deleting failed/cancelled run #$($r.id)..."
+                gh api -X DELETE "repos/$repo/actions/runs/$($r.id)" | Out-Null
+              }
+            }
+          } catch { Write-Host "Run cleanup warning: $_" }
+
+          # 2. Keep only the 2 newest artifacts, delete older ones to stay well under storage limit
+          try {
+            $artJson = gh api "repos/$repo/actions/artifacts?per_page=50" | ConvertFrom-Json
+            $oldArts = $artJson.artifacts | Sort-Object created_at -Descending | Select-Object -Skip 2
+            foreach ($a in $oldArts) {
+              Write-Host "Deleting old artifact #$($a.id) ($($a.name))..."
+              gh api -X DELETE "repos/$repo/actions/artifacts/$($a.id)" | Out-Null
+            }
+          } catch { Write-Host "Artifact cleanup warning: $_" }
