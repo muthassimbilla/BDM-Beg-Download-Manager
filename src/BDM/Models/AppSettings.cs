@@ -24,7 +24,7 @@ namespace BDM.Models
         public bool AutoCategorize { get; set; } = true;
         public bool StartWithWindows { get; set; } = false;
         public int BridgePort { get; set; } = 47892;
-        public string UpdateRepoUrl { get; set; } = "https://github.com/YOUR_USERNAME/BDM";
+        public string UpdateRepoUrl { get; set; } = "https://github.com/muthassimbilla/BDM-Beg-Download-Manager";
 
         // Scheduler settings
         public bool SchedulerEnabled { get; set; } = false;
