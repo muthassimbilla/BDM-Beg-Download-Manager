@@ -1,18 +1,25 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <SolidColorBrush x:Key="BgWindow" Color="#F8FAFC" />
-    <SolidColorBrush x:Key="BgSidebar" Color="#F1F5F9" />
-    <SolidColorBrush x:Key="BgSurface" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="BgSurfaceHover" Color="#EFF6FF" />
+    <SolidColorBrush x:Key="BgWindow" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="BgSidebar" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="BgToolbar" Color="#F3F6FA" />
+    <SolidColorBrush x:Key="BgSurface" Color="#F5F7FA" />
+    <SolidColorBrush x:Key="BgSurfaceHover" Color="#E5F3FF" />
+    <SolidColorBrush x:Key="BgSelected" Color="#CCE8FF" />
+    <SolidColorBrush x:Key="BorderSelected" Color="#99D1FF" />
     <SolidColorBrush x:Key="BgInput" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="BorderSubtle" Color="#E2E8F0" />
-    <SolidColorBrush x:Key="TextPrimary" Color="#0F172A" />
-    <SolidColorBrush x:Key="TextSecondary" Color="#475569" />
-    <SolidColorBrush x:Key="TextMuted" Color="#94A3B8" />
-    <SolidColorBrush x:Key="AccentBrush" Color="#2563EB" />
-    <SolidColorBrush x:Key="AccentHover" Color="#1D4ED8" />
+    <SolidColorBrush x:Key="BgDialog" Color="#F0F0F0" />
+    <SolidColorBrush x:Key="BorderSubtle" Color="#D4DCE5" />
+    <SolidColorBrush x:Key="TextPrimary" Color="#111827" />
+    <SolidColorBrush x:Key="TextSecondary" Color="#374151" />
+    <SolidColorBrush x:Key="TextMuted" Color="#6B7280" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#1D6FBF" />
+    <SolidColorBrush x:Key="AccentHover" Color="#15589B" />
+    <SolidColorBrush x:Key="IdmGreenBrush" Color="#2AA84A" />
+    <SolidColorBrush x:Key="IdmBlueSegBrush" Color="#2B7CD3" />
     <SolidColorBrush x:Key="SuccessBrush" Color="#16A34A" />
     <SolidColorBrush x:Key="WarningBrush" Color="#D97706" />
     <SolidColorBrush x:Key="DangerBrush" Color="#DC2626" />
-    <SolidColorBrush x:Key="ProgressTrack" Color="#E2E8F0" />
+    <SolidColorBrush x:Key="ProgressTrack" Color="#E3E8EE" />
+    <SolidColorBrush x:Key="RowAltBrush" Color="#F8FAFC" />
 </ResourceDictionary>

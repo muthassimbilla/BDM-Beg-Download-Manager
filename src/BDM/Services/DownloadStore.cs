@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
 using BDM.Models;
 
 namespace BDM.Services
@@ -41,11 +44,14 @@ namespace BDM.Services
 
         public void SaveSettings(AppSettings settings)
         {
-            lock (_lock)
+            Task.Run(() =>
             {
-                try { File.WriteAllText(_settingsFile, JsonSerializer.Serialize(settings, JsonOpts)); }
-                catch { }
-            }
+                lock (_lock)
+                {
+                    try { File.WriteAllText(_settingsFile, JsonSerializer.Serialize(settings, JsonOpts)); }
+                    catch { }
+                }
+            });
         }
 
         public List<DownloadItem> LoadDownloads()
@@ -72,11 +78,32 @@ namespace BDM.Services
 
         public void SaveDownloads(ObservableCollection<DownloadItem> downloads)
         {
-            lock (_lock)
+            List<DownloadItem> snapshot;
+            try
             {
-                try { File.WriteAllText(_downloadsFile, JsonSerializer.Serialize(new List<DownloadItem>(downloads), JsonOpts)); }
-                catch { }
+                if (Application.Current?.Dispatcher is { } d && !d.CheckAccess())
+                    snapshot = d.Invoke(() => downloads.ToList());
+                else
+                    snapshot = downloads.ToList();
             }
+            catch
+            {
+                return;
+            }
+
+            Task.Run(() =>
+            {
+                lock (_lock)
+                {
+                    try
+                    {
+                        string tmp = _downloadsFile + ".tmp";
+                        File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot, JsonOpts));
+                        File.Move(tmp, _downloadsFile, overwrite: true);
+                    }
+                    catch { }
+                }
+            });
         }
     }
 }

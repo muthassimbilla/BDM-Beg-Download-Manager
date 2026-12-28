@@ -31,17 +31,17 @@ namespace BDM
             MainWindow = MainWin;
 
             Bridge = new LocalBridgeServer(Settings.BridgePort);
-            Bridge.DownloadRequested += req => Dispatcher.Invoke(() => MainWin.HandleExternalDownload(req));
-            Bridge.FocusRequested += () => Dispatcher.Invoke(() => MainWin.BringToFront());
+            Bridge.DownloadRequested += req => Dispatcher.BeginInvoke(() => MainWin.HandleExternalDownload(req));
+            Bridge.FocusRequested += () => Dispatcher.BeginInvoke(() => MainWin.BringToFront());
             Bridge.Start();
 
             Scheduler.Start();
 
             Tray = new TrayService(
-                onShow: () => Dispatcher.Invoke(() => MainWin.BringToFront()),
-                onAddUrl: () => Dispatcher.Invoke(() => MainWin.OpenAddUrlDialog()),
+                onShow: () => Dispatcher.BeginInvoke(() => MainWin.BringToFront()),
+                onAddUrl: () => Dispatcher.BeginInvoke(() => MainWin.OpenAddUrlDialog()),
                 onPauseAll: () => Engine.PauseAll(),
-                onExit: () => Dispatcher.Invoke(ShutdownApplication)
+                onExit: () => Dispatcher.BeginInvoke(ShutdownApplication)
             );
 
             MainWin.Show();

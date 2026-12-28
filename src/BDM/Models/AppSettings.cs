@@ -19,9 +19,10 @@ namespace BDM.Models
         public int DefaultSegments { get; set; } = 8;
         public int MaxConcurrentDownloads { get; set; } = 3;
         public int GlobalSpeedLimitKBps { get; set; } = 0; // 0 = Unlimited
-        public bool IsDarkMode { get; set; } = true;
+        public bool IsDarkMode { get; set; } = false; // Classic IDM Light look by default
         public bool MonitorClipboard { get; set; } = true;
         public bool AutoCategorize { get; set; } = true;
+        public bool ShowDownloadInfoPopup { get; set; } = true;
         public bool StartWithWindows { get; set; } = false;
         public int BridgePort { get; set; } = 47892;
         public string UpdateRepoUrl { get; set; } = "https://github.com/muthassimbilla/BDM-Beg-Download-Manager";

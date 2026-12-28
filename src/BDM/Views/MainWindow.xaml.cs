@@ -38,7 +38,7 @@ namespace BDM.Views
 
             _engine.DownloadCompleted += item =>
             {
-                Dispatcher.Invoke(() => App.Tray.ShowNotification("Download Complete", item.FileName));
+                Dispatcher.BeginInvoke(() => App.Tray.ShowNotification("Download Complete", item.FileName));
             };
 
             UpdateMediaButtonLabel();
@@ -50,18 +50,18 @@ namespace BDM.Views
 
         private void UpdateMediaButtonLabel()
         {
-            TxtMediaLabel.Text = _media.IsReady ? "Engine Ready" : "Video Engine";
+            TxtMediaLabel.Text = _media.IsReady ? "Video Ready" : "Video Engine";
         }
 
         private void UiTimer_Tick(object? sender, EventArgs e)
         {
-            int active = _engine.Downloads.Count(d => d.Status is DownloadStatus.Downloading or DownloadStatus.Merging);
+            int active = _engine.Downloads.Count(d => d.Status is DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Connecting);
             double speed = _engine.GetGlobalSpeed();
-            string sched = _settings.SchedulerEnabled ? $"  •  Scheduler: {_settings.ScheduleStartTime}-{_settings.ScheduleStopTime}" : "";
-            LblGlobalSpeed.Text = $"Total: {_engine.Downloads.Count}  •  Active: {active}  •  Speed: {DownloadItem.FormatBytes((long)speed)}/s{sched}";
+            string sched = _settings.SchedulerEnabled ? $"  |  Scheduler: {_settings.ScheduleStartTime}-{_settings.ScheduleStopTime}" : "";
+            LblGlobalSpeed.Text = $"Total: {_engine.Downloads.Count}  |  Active: {active}  |  Transfer Rate: {DownloadItem.FormatBytes((long)speed)}/sec{sched}";
             LblBridgeStatus.Text = App.Bridge.IsRunning
-                ? $"Browser Bridge: Online (127.0.0.1:{_settings.BridgePort})"
-                : "Browser Bridge: Offline";
+                ? $"Browser Integration: Active (Port {_settings.BridgePort})"
+                : "Browser Integration: Offline";
 
             if (_settings.MonitorClipboard)
                 CheckClipboardForUrl();
@@ -102,7 +102,7 @@ namespace BDM.Views
             return _activeFilter switch
             {
                 "All" => true,
-                "Active" => item.Status is DownloadStatus.Downloading or DownloadStatus.Connecting or DownloadStatus.Merging or DownloadStatus.Queued or DownloadStatus.Paused,
+                "Active" => item.Status is DownloadStatus.Downloading or DownloadStatus.Connecting or DownloadStatus.Merging or DownloadStatus.Queued or DownloadStatus.Paused or DownloadStatus.Error,
                 "Completed" => item.Status == DownloadStatus.Completed,
                 _ => string.Equals(item.Category, _activeFilter, StringComparison.OrdinalIgnoreCase)
             };
@@ -120,16 +120,33 @@ namespace BDM.Views
 
         public void HandleExternalDownload(ExternalDownloadRequest req)
         {
-            BringToFront();
-            var item = _engine.AddDownload(req.Url, req.FileName, null, _settings.DefaultSegments, req.Referrer, req.Cookies, req.UserAgent, true);
-            new DownloadDialog(item, _engine) { Owner = this }.Show();
+            if (_settings.ShowDownloadInfoPopup)
+            {
+                var dlg = new AddUrlDialog(_engine, _settings, req.Url, req.FileName, req.Referrer, req.Cookies, req.UserAgent);
+                if (IsVisible) dlg.Owner = this;
+                dlg.Topmost = true;
+                dlg.Loaded += (_, _) => dlg.Topmost = false;
+                if (dlg.ShowDialog() == true && dlg.CreatedItem != null && dlg.StartImmediately)
+                {
+                    var prog = new DownloadDialog(dlg.CreatedItem, _engine);
+                    if (IsVisible) prog.Owner = this;
+                    prog.Show();
+                }
+            }
+            else
+            {
+                var item = _engine.AddDownload(req.Url, req.FileName, null, _settings.DefaultSegments, req.Referrer, req.Cookies, req.UserAgent, true);
+                var prog = new DownloadDialog(item, _engine);
+                if (IsVisible) prog.Owner = this;
+                prog.Show();
+            }
         }
 
         public void OpenAddUrlDialog(string? prefillUrl = null)
         {
             BringToFront();
             var dlg = new AddUrlDialog(_engine, _settings, prefillUrl) { Owner = this };
-            if (dlg.ShowDialog() == true && dlg.CreatedItem != null)
+            if (dlg.ShowDialog() == true && dlg.CreatedItem != null && dlg.StartImmediately)
                 new DownloadDialog(dlg.CreatedItem, _engine) { Owner = this }.Show();
         }
 
@@ -144,15 +161,20 @@ namespace BDM.Views
         private void BtnResume_Click(object sender, RoutedEventArgs e)
         {
             if (DownloadListView.SelectedItem is DownloadItem item && item.Status != DownloadStatus.Completed)
+            {
                 _ = _engine.StartOrResumeAsync(item);
+                new DownloadDialog(item, _engine) { Owner = this }.Show();
+            }
         }
+
+        private void BtnStartQueue_Click(object sender, RoutedEventArgs e) => _engine.StartAllQueued();
 
         private void BtnStopAll_Click(object sender, RoutedEventArgs e) => _engine.PauseAll();
 
         private void BtnDeleteCompleted_Click(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show("Remove all completed items from the list? (Files on disk will be kept)",
-                "Clear Completed", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+            if (MessageBox.Show("Remove all completed items from the list? (Downloaded files on disk will be kept)",
+                "Delete Completed", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
                 _engine.DeleteCompleted();
         }
 
@@ -175,6 +197,12 @@ namespace BDM.Views
         {
             if (DownloadListView.SelectedItem is DownloadItem item)
                 new DownloadDialog(item, _engine) { Owner = this }.Show();
+        }
+
+        private void BtnOpenFile_Click(object sender, RoutedEventArgs e)
+        {
+            if (DownloadListView.SelectedItem is DownloadItem item && File.Exists(item.SavePath))
+                Process.Start(new ProcessStartInfo(item.SavePath) { UseShellExecute = true });
         }
 
         private void DownloadListView_DoubleClick(object sender, MouseButtonEventArgs e)
@@ -243,8 +271,7 @@ namespace BDM.Views
             MessageBox.Show(
                 "1. Chrome/Edge Extensions page & the bundled 'extension' folder are now open.\n" +
                 "2. Turn ON 'Developer mode' (top-right).\n" +
-                "3. Click 'Load unpacked' and paste the folder path (already copied to clipboard!).\n\n" +
-                "Tip: Once published on Chrome Web Store / Edge Add-ons, add your Extension ID in BrowserExtensionService.cs for 100% automatic install.",
+                "3. Click 'Load unpacked' and paste the folder path (already copied to clipboard!).",
                 "Install BDM Browser Extension", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
@@ -263,15 +290,15 @@ namespace BDM.Views
             BtnMediaTools.IsEnabled = false;
             try
             {
-                await _media.EnsureToolsAsync(status => Dispatcher.Invoke(() => TxtMediaLabel.Text = "Installing..."));
+                await _media.EnsureToolsAsync(status => Dispatcher.BeginInvoke(() => TxtMediaLabel.Text = status.Length > 14 ? "Installing..." : status));
                 UpdateMediaButtonLabel();
-                MessageBox.Show("yt-dlp & FFmpeg are installed and ready for YouTube, Facebook, HLS & DASH downloads!",
+                MessageBox.Show("yt-dlp & FFmpeg are installed and ready for YouTube, Facebook, TikTok, HLS & DASH downloads!",
                     "Video Engine Ready", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
                 UpdateMediaButtonLabel();
-                MessageBox.Show($"Failed to download media engine: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show($"Failed to install video engine: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
@@ -285,16 +312,11 @@ namespace BDM.Views
             BtnUpdate.Content = "Checking...";
             var updater = new UpdateService();
             var (_, msg) = await updater.CheckAndApplyAsync(_settings.UpdateRepoUrl, pct =>
-                Dispatcher.Invoke(() => BtnUpdate.Content = $"Downloading {pct}%"));
-            BtnUpdate.Content = "🔄 Check Updates";
+                Dispatcher.BeginInvoke(() => BtnUpdate.Content = $"Updating {pct}%"));
+            BtnUpdate.Content = "Check for Updates";
             BtnUpdate.IsEnabled = true;
             MessageBox.Show(msg, "BDM Update", MessageBoxButton.OK, MessageBoxImage.Information);
         }
-
-        private void BtnMinimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
-        private void BtnMaximize_Click(object sender, RoutedEventArgs e)
-            => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-        private void BtnClose_Click(object sender, RoutedEventArgs e) => Hide();
 
         private void Window_Closing(object sender, CancelEventArgs e)
         {

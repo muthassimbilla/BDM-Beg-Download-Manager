@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace BDM.Models
 {
@@ -20,6 +21,7 @@ namespace BDM.Models
     public class SegmentState : INotifyPropertyChanged
     {
         private long _downloaded;
+        private long _rawDownloaded;
         private long _endByte;
         private string _statusText = "Waiting";
 
@@ -29,29 +31,74 @@ namespace BDM.Models
         public long EndByte
         {
             get => _endByte;
-            set { _endByte = value; OnPropertyChanged(); OnPropertyChanged(nameof(ProgressPercent)); }
+            set
+            {
+                if (_endByte == value) return;
+                _endByte = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(ProgressPercent));
+            }
         }
 
         public long Downloaded
         {
             get => _downloaded;
-            set { _downloaded = value; OnPropertyChanged(); OnPropertyChanged(nameof(ProgressPercent)); }
+            set
+            {
+                Interlocked.Exchange(ref _rawDownloaded, value);
+                if (_downloaded == value) return;
+                _downloaded = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(ProgressPercent));
+                OnPropertyChanged(nameof(DownloadedDisplay));
+            }
+        }
+
+        [JsonIgnore]
+        public long RawDownloaded => Interlocked.Read(ref _rawDownloaded);
+
+        public void AddRawBytes(long bytes) => Interlocked.Add(ref _rawDownloaded, bytes);
+
+        public void ResetRawBytes()
+        {
+            Interlocked.Exchange(ref _rawDownloaded, 0);
+            Downloaded = 0;
+        }
+
+        public void SyncUiFromRaw()
+        {
+            long val = Interlocked.Read(ref _rawDownloaded);
+            if (_downloaded != val)
+            {
+                _downloaded = val;
+                OnPropertyChanged(nameof(Downloaded));
+                OnPropertyChanged(nameof(ProgressPercent));
+                OnPropertyChanged(nameof(DownloadedDisplay));
+            }
         }
 
         public string StatusText
         {
             get => _statusText;
-            set { _statusText = value; OnPropertyChanged(); }
+            set
+            {
+                if (_statusText == value) return;
+                _statusText = value;
+                OnPropertyChanged();
+            }
         }
 
         [JsonIgnore]
         public long Length => EndByte >= StartByte ? (EndByte - StartByte + 1) : 0;
 
         [JsonIgnore]
-        public long Remaining => Math.Max(0, Length - Downloaded);
+        public long Remaining => Math.Max(0, Length - RawDownloaded);
 
         [JsonIgnore]
         public double ProgressPercent => Length > 0 ? Math.Min(100.0, (Downloaded * 100.0) / Length) : 0;
+
+        [JsonIgnore]
+        public string DownloadedDisplay => DownloadItem.FormatBytes(Downloaded);
 
         public event PropertyChangedEventHandler? PropertyChanged;
         protected void OnPropertyChanged([CallerMemberName] string? name = null)
@@ -63,15 +110,19 @@ namespace BDM.Models
         private string _fileName = "";
         private string _savePath = "";
         private string _category = "General";
+        private string _description = "";
+        private string _mediaQuality = "best";
         private long _totalBytes = -1;
         private long _downloadedBytes;
         private double _speedBytesPerSec;
         private double _overrideProgress = -1;
         private DownloadStatus _status = DownloadStatus.Queued;
+        private string _statusNote = "";
         private string _errorMessage = "";
         private bool _supportsRange;
         private int _maxSegments = 8;
         private int _speedLimitKBps = 0;
+        private bool _useSpeedLimiter = false;
 
         public string Id { get; set; } = Guid.NewGuid().ToString("N");
         public string Url { get; set; } = "";
@@ -84,19 +135,31 @@ namespace BDM.Models
         public string FileName
         {
             get => _fileName;
-            set { _fileName = value; OnPropertyChanged(); }
+            set { if (_fileName == value) return; _fileName = value; OnPropertyChanged(); }
         }
 
         public string SavePath
         {
             get => _savePath;
-            set { _savePath = value; OnPropertyChanged(); }
+            set { if (_savePath == value) return; _savePath = value; OnPropertyChanged(); }
         }
 
         public string Category
         {
             get => _category;
-            set { _category = value; OnPropertyChanged(); }
+            set { if (_category == value) return; _category = value; OnPropertyChanged(); }
+        }
+
+        public string Description
+        {
+            get => _description;
+            set { if (_description == value) return; _description = value; OnPropertyChanged(); }
+        }
+
+        public string MediaQuality
+        {
+            get => _mediaQuality;
+            set { if (_mediaQuality == value) return; _mediaQuality = value; OnPropertyChanged(); }
         }
 
         public long TotalBytes
@@ -104,9 +167,12 @@ namespace BDM.Models
             get => _totalBytes;
             set
             {
+                if (_totalBytes == value) return;
                 _totalBytes = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(SizeDisplay));
+                OnPropertyChanged(nameof(FileSizeOnlyDisplay));
+                OnPropertyChanged(nameof(DownloadedWithPercentDisplay));
                 OnPropertyChanged(nameof(ProgressPercent));
                 OnPropertyChanged(nameof(ProgressText));
                 OnPropertyChanged(nameof(EtaDisplay));
@@ -118,9 +184,11 @@ namespace BDM.Models
             get => _downloadedBytes;
             set
             {
+                if (_downloadedBytes == value) return;
                 _downloadedBytes = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(SizeDisplay));
+                OnPropertyChanged(nameof(DownloadedWithPercentDisplay));
                 OnPropertyChanged(nameof(ProgressPercent));
                 OnPropertyChanged(nameof(ProgressText));
                 OnPropertyChanged(nameof(EtaDisplay));
@@ -137,6 +205,7 @@ namespace BDM.Models
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(ProgressPercent));
                 OnPropertyChanged(nameof(ProgressText));
+                OnPropertyChanged(nameof(DownloadedWithPercentDisplay));
             }
         }
 
@@ -158,22 +227,33 @@ namespace BDM.Models
             get => _status;
             set
             {
+                if (_status == value) return;
                 _status = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(StatusDisplay));
+                OnPropertyChanged(nameof(QueueColumnDisplay));
+                OnPropertyChanged(nameof(SpeedDisplay));
+                OnPropertyChanged(nameof(EtaDisplay));
             }
+        }
+
+        [JsonIgnore]
+        public string StatusNote
+        {
+            get => _statusNote;
+            set { if (_statusNote == value) return; _statusNote = value; OnPropertyChanged(); OnPropertyChanged(nameof(StatusDisplay)); }
         }
 
         public string ErrorMessage
         {
             get => _errorMessage;
-            set { _errorMessage = value; OnPropertyChanged(); OnPropertyChanged(nameof(StatusDisplay)); }
+            set { if (_errorMessage == value) return; _errorMessage = value; OnPropertyChanged(); OnPropertyChanged(nameof(StatusDisplay)); }
         }
 
         public bool SupportsRange
         {
             get => _supportsRange;
-            set { _supportsRange = value; OnPropertyChanged(); }
+            set { if (_supportsRange == value) return; _supportsRange = value; OnPropertyChanged(); OnPropertyChanged(nameof(ResumeCapabilityDisplay)); }
         }
 
         public int MaxSegments
@@ -186,6 +266,12 @@ namespace BDM.Models
         {
             get => _speedLimitKBps;
             set { _speedLimitKBps = Math.Max(0, value); OnPropertyChanged(); }
+        }
+
+        public bool UseSpeedLimiter
+        {
+            get => _useSpeedLimiter;
+            set { _useSpeedLimiter = value; OnPropertyChanged(); }
         }
 
         public ObservableCollection<SegmentState> Segments { get; set; } = new();
@@ -204,37 +290,62 @@ namespace BDM.Models
         [JsonIgnore]
         public string ProgressText => Status == DownloadStatus.Completed
             ? "100%"
-            : (ProgressPercent > 0 ? $"{ProgressPercent:F1}%" : "...");
+            : (ProgressPercent > 0 ? $"{ProgressPercent:F2}%" : "0.00%");
+
+        [JsonIgnore]
+        public string FileSizeOnlyDisplay => TotalBytes > 0
+            ? FormatBytes(TotalBytes)
+            : (IsMediaStream ? "Video Stream" : "Unknown");
+
+        [JsonIgnore]
+        public string DownloadedWithPercentDisplay => TotalBytes > 0
+            ? $"{FormatBytes(DownloadedBytes)} ({ProgressPercent:F2}%)"
+            : (DownloadedBytes > 0 ? $"{FormatBytes(DownloadedBytes)} ({ProgressPercent:F1}%)" : "0 B");
 
         [JsonIgnore]
         public string SizeDisplay => TotalBytes > 0
-            ? $"{FormatBytes(DownloadedBytes)} / {FormatBytes(TotalBytes)}"
+            ? FormatBytes(TotalBytes)
             : (DownloadedBytes > 0 ? FormatBytes(DownloadedBytes) : (IsMediaStream ? "Stream" : "Unknown"));
 
         [JsonIgnore]
         public string SpeedDisplay => Status == DownloadStatus.Downloading && SpeedBytesPerSec > 0
-            ? $"{FormatBytes((long)SpeedBytesPerSec)}/s"
-            : "-";
+            ? $"{FormatBytes((long)SpeedBytesPerSec)}/sec"
+            : "";
+
+        [JsonIgnore]
+        public string ResumeCapabilityDisplay => IsMediaStream
+            ? "Yes (yt-dlp)"
+            : (SupportsRange ? "Yes" : "No");
+
+        [JsonIgnore]
+        public string QueueColumnDisplay => Status == DownloadStatus.Queued ? "Main" : "";
 
         [JsonIgnore]
         public string EtaDisplay
         {
             get
             {
-                if (Status != DownloadStatus.Downloading || SpeedBytesPerSec <= 0 || TotalBytes <= 0) return "-";
+                if (Status != DownloadStatus.Downloading || SpeedBytesPerSec <= 0 || TotalBytes <= 0) return "";
                 var rem = Math.Max(0, TotalBytes - DownloadedBytes);
                 var secs = rem / SpeedBytesPerSec;
-                if (secs > 86400 * 7) return ">7d";
+                if (secs > 86400 * 7) return ">7 days";
                 var ts = TimeSpan.FromSeconds(secs);
-                return ts.TotalHours >= 1 ? $"{(int)ts.TotalHours}h {ts.Minutes:D2}m" : $"{ts.Minutes}m {ts.Seconds:D2}s";
+                if (ts.TotalHours >= 1) return $"{(int)ts.TotalHours} hr {ts.Minutes} min";
+                if (ts.TotalMinutes >= 1) return $"{ts.Minutes} min {ts.Seconds} sec";
+                return $"{ts.Seconds} sec";
             }
         }
 
         [JsonIgnore]
         public string StatusDisplay => Status switch
         {
-            DownloadStatus.Downloading => IsMediaStream ? "Media Stream" : $"Downloading ({Segments.Count}x)",
-            DownloadStatus.Merging => "Merging A/V...",
+            DownloadStatus.Connecting => string.IsNullOrWhiteSpace(StatusNote) ? "Connecting..." : StatusNote,
+            DownloadStatus.Downloading => !string.IsNullOrWhiteSpace(StatusNote)
+                ? StatusNote
+                : (ProgressPercent > 0 ? $"{ProgressPercent:F2}%" : "Receiving data..."),
+            DownloadStatus.Merging => string.IsNullOrWhiteSpace(StatusNote) ? "Rebuilding / Merging..." : StatusNote,
+            DownloadStatus.Completed => "Complete",
+            DownloadStatus.Paused => ProgressPercent > 0 ? $"Paused ({ProgressPercent:F1}%)" : "Paused",
             DownloadStatus.Error => string.IsNullOrWhiteSpace(ErrorMessage) ? "Error" : $"Error: {ErrorMessage}",
             _ => Status.ToString()
         };
@@ -254,7 +365,7 @@ namespace BDM.Models
         }
 
         [JsonIgnore]
-        public string LastTryDisplay => CreatedAt.ToString("MMM dd, HH:mm");
+        public string LastTryDisplay => CreatedAt.ToString("MMM dd yyyy");
 
         public static string DetectCategory(string fileName)
         {

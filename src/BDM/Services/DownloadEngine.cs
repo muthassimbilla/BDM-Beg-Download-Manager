@@ -48,7 +48,8 @@ namespace BDM.Services
                 MaxAutomaticRedirections = 10,
                 AutomaticDecompression = DecompressionMethods.None,
                 MaxConnectionsPerServer = 32,
-                PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                ConnectTimeout = TimeSpan.FromSeconds(20)
             };
             _http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
             _http.DefaultRequestHeaders.UserAgent.ParseAdd(
@@ -60,36 +61,43 @@ namespace BDM.Services
 
         public async Task<ProbeResult> ProbeUrlAsync(string url, string? referrer = null, string? cookies = null, string? userAgent = null, CancellationToken ct = default)
         {
-            var result = new ProbeResult { FinalUrl = url };
-            try
+            return await Task.Run(async () =>
             {
-                using var req = BuildRequest(HttpMethod.Get, url, referrer, cookies, userAgent);
-                req.Headers.Range = new RangeHeaderValue(0, 0);
-                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-
-                result.FinalUrl = resp.RequestMessage?.RequestUri?.ToString() ?? url;
-                if (resp.StatusCode == HttpStatusCode.PartialContent && resp.Content.Headers.ContentRange?.Length is long total)
+                var result = new ProbeResult { FinalUrl = url };
+                try
                 {
-                    result.SupportsRange = true;
-                    result.ContentLength = total;
-                }
-                else
-                {
-                    result.SupportsRange = resp.Headers.AcceptRanges.Contains("bytes");
-                    result.ContentLength = resp.Content.Headers.ContentLength ?? -1;
-                }
+                    using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    probeCts.CancelAfter(TimeSpan.FromSeconds(15));
 
-                result.FileName = ExtractFileName(resp, result.FinalUrl);
-            }
-            catch
-            {
-                result.FileName = ExtractFileNameFromUrl(url);
-            }
-            return result;
+                    using var req = BuildRequest(HttpMethod.Get, url, referrer, cookies, userAgent);
+                    req.Headers.Range = new RangeHeaderValue(0, 0);
+                    using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, probeCts.Token).ConfigureAwait(false);
+
+                    result.FinalUrl = resp.RequestMessage?.RequestUri?.ToString() ?? url;
+                    if (resp.StatusCode == HttpStatusCode.PartialContent && resp.Content.Headers.ContentRange?.Length is long total)
+                    {
+                        result.SupportsRange = true;
+                        result.ContentLength = total;
+                    }
+                    else
+                    {
+                        result.SupportsRange = resp.Headers.AcceptRanges.Contains("bytes");
+                        result.ContentLength = resp.Content.Headers.ContentLength ?? -1;
+                    }
+
+                    result.FileName = ExtractFileName(resp, result.FinalUrl);
+                }
+                catch
+                {
+                    result.FileName = ExtractFileNameFromUrl(url);
+                }
+                return result;
+            }, ct).ConfigureAwait(false);
         }
 
         public DownloadItem AddDownload(string url, string? customFileName = null, string? customFolder = null, int? segments = null,
-            string? referrer = null, string? cookies = null, string? userAgent = null, bool startImmediately = true)
+            string? referrer = null, string? cookies = null, string? userAgent = null, bool startImmediately = true,
+            string? customCategory = null, string? description = null, string? mediaQuality = null)
         {
             var existingActive = Downloads.FirstOrDefault(d =>
                 string.Equals(d.Url, url, StringComparison.OrdinalIgnoreCase) &&
@@ -101,7 +109,11 @@ namespace BDM.Services
             var fileName = SanitizeFileName(string.IsNullOrWhiteSpace(customFileName)
                 ? (isMedia ? $"video_{DateTime.Now:yyyyMMdd_HHmmss}.mp4" : ExtractFileNameFromUrl(url))
                 : customFileName);
-            var category = isMedia ? "Videos" : DownloadItem.DetectCategory(fileName);
+
+            var category = !string.IsNullOrWhiteSpace(customCategory)
+                ? customCategory
+                : (isMedia ? (string.Equals(mediaQuality, "mp3", StringComparison.OrdinalIgnoreCase) ? "Audio" : "Videos") : DownloadItem.DetectCategory(fileName));
+
             var folder = !string.IsNullOrWhiteSpace(customFolder)
                 ? customFolder
                 : (_settings.AutoCategorize ? Path.Combine(_settings.DefaultDownloadFolder, category) : _settings.DefaultDownloadFolder);
@@ -114,6 +126,8 @@ namespace BDM.Services
                 FileName = Path.GetFileName(savePath),
                 SavePath = savePath,
                 Category = category,
+                Description = description ?? "",
+                MediaQuality = string.IsNullOrWhiteSpace(mediaQuality) ? "best" : mediaQuality,
                 IsMediaStream = isMedia,
                 MaxSegments = segments ?? _settings.DefaultSegments,
                 Referrer = referrer,
@@ -122,7 +136,7 @@ namespace BDM.Services
                 Status = DownloadStatus.Queued
             };
 
-            Application.Current.Dispatcher.Invoke(() => Downloads.Insert(0, item));
+            SetOnUiSync(() => Downloads.Insert(0, item));
             _store.SaveDownloads(Downloads);
 
             if (startImmediately)
@@ -144,7 +158,11 @@ namespace BDM.Services
 
             while (_activeCts.Count < max)
             {
-                var next = Downloads.FirstOrDefault(d => d.Status == DownloadStatus.Queued && !_activeCts.ContainsKey(d.Id));
+                DownloadItem? next = null;
+                SetOnUiSync(() =>
+                {
+                    next = Downloads.FirstOrDefault(d => d.Status == DownloadStatus.Queued && !_activeCts.ContainsKey(d.Id));
+                });
                 if (next == null) break;
                 _ = StartOrResumeAsync(next);
             }
@@ -161,109 +179,127 @@ namespace BDM.Services
             _ = StartOrResumeAsync(item);
         }
 
-        public async Task StartOrResumeAsync(DownloadItem item)
+        public Task StartOrResumeAsync(DownloadItem item)
         {
-            if (_activeCts.ContainsKey(item.Id)) return;
+            if (_activeCts.ContainsKey(item.Id)) return Task.CompletedTask;
 
             var cts = new CancellationTokenSource();
-            if (!_activeCts.TryAdd(item.Id, cts)) return;
+            if (!_activeCts.TryAdd(item.Id, cts)) return Task.CompletedTask;
 
-            try
+            // Run the ENTIRE download pipeline on ThreadPool — NEVER block WPF UI thread!
+            return Task.Run(async () =>
             {
-                SetOnUi(() =>
+                try
                 {
-                    item.Status = DownloadStatus.Connecting;
-                    item.ErrorMessage = "";
-                });
-
-                if (item.IsMediaStream || MediaEngine.IsMediaPlatformOrStream(item.Url))
-                {
-                    item.IsMediaStream = true;
-                    await _media.DownloadMediaAsync(item, cts.Token);
-                }
-                else
-                {
-                    if (item.TotalBytes <= 0 || item.Segments.Count == 0)
+                    SetOnUi(() =>
                     {
-                        var probe = await ProbeUrlAsync(item.Url, item.Referrer, item.Cookies, item.UserAgent, cts.Token);
-                        string? updatedPath = null;
-                        string? updatedName = null;
-                        string? updatedCat = null;
+                        item.Status = DownloadStatus.Connecting;
+                        item.StatusNote = "Connecting to server...";
+                        item.ErrorMessage = "";
+                    });
 
-                        if (item.DownloadedBytes == 0 && !string.IsNullOrWhiteSpace(probe.FileName))
+                    if (item.IsMediaStream || MediaEngine.IsMediaPlatformOrStream(item.Url))
+                    {
+                        item.IsMediaStream = true;
+                        await _media.DownloadMediaAsync(item, cts.Token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        if (item.TotalBytes <= 0 || item.Segments.Count == 0)
                         {
-                            updatedName = SanitizeFileName(probe.FileName);
-                            updatedCat = DownloadItem.DetectCategory(updatedName);
-                            var targetFolder = _settings.AutoCategorize
-                                ? Path.Combine(_settings.DefaultDownloadFolder, updatedCat)
-                                : Path.GetDirectoryName(item.SavePath) ?? _settings.DefaultDownloadFolder;
-                            Directory.CreateDirectory(targetFolder);
-                            updatedPath = GetUniquePath(Path.Combine(targetFolder, updatedName));
+                            var probe = await ProbeUrlAsync(item.Url, item.Referrer, item.Cookies, item.UserAgent, cts.Token).ConfigureAwait(false);
+                            string? updatedPath = null;
+                            string? updatedName = null;
+                            string? updatedCat = null;
+
+                            if (item.DownloadedBytes == 0 && !string.IsNullOrWhiteSpace(probe.FileName))
+                            {
+                                updatedName = SanitizeFileName(probe.FileName);
+                                updatedCat = DownloadItem.DetectCategory(updatedName);
+                                var existingDir = Path.GetDirectoryName(item.SavePath);
+                                var targetFolder = !string.IsNullOrWhiteSpace(existingDir)
+                                    ? existingDir
+                                    : (_settings.AutoCategorize ? Path.Combine(_settings.DefaultDownloadFolder, updatedCat) : _settings.DefaultDownloadFolder);
+                                Directory.CreateDirectory(targetFolder);
+                                updatedPath = GetUniquePath(Path.Combine(targetFolder, updatedName));
+                            }
+
+                            SetOnUiSync(() =>
+                            {
+                                item.SupportsRange = probe.SupportsRange;
+                                item.TotalBytes = probe.ContentLength;
+                                if (updatedName != null && updatedPath != null && updatedCat != null &&
+                                    (item.FileName.StartsWith("download_", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(Path.GetExtension(item.FileName))))
+                                {
+                                    item.FileName = Path.GetFileName(updatedPath);
+                                    item.Category = updatedCat;
+                                    item.SavePath = updatedPath;
+                                }
+                            });
                         }
+
+                        Directory.CreateDirectory(Path.GetDirectoryName(item.SavePath)!);
+                        var partPath = item.SavePath + ".bdm";
+
+                        if (item.SupportsRange && item.TotalBytes > 256 * 1024)
+                            await DownloadSegmentedAsync(item, partPath, cts.Token).ConfigureAwait(false);
+                        else
+                            await DownloadSingleStreamAsync(item, partPath, cts.Token).ConfigureAwait(false);
 
                         SetOnUi(() =>
                         {
-                            item.SupportsRange = probe.SupportsRange;
-                            item.TotalBytes = probe.ContentLength;
-                            if (updatedName != null && updatedPath != null && updatedCat != null)
-                            {
-                                item.FileName = Path.GetFileName(updatedPath);
-                                item.Category = updatedCat;
-                                item.SavePath = updatedPath;
-                            }
+                            item.Status = DownloadStatus.Merging;
+                            item.StatusNote = "Finalizing file...";
                         });
+
+                        if (File.Exists(item.SavePath)) File.Delete(item.SavePath);
+                        File.Move(partPath, item.SavePath);
                     }
 
-                    Directory.CreateDirectory(Path.GetDirectoryName(item.SavePath)!);
-                    var partPath = item.SavePath + ".bdm";
+                    SetOnUi(() =>
+                    {
+                        item.Status = DownloadStatus.Completed;
+                        item.StatusNote = "";
+                        item.SpeedBytesPerSec = 0;
+                        if (item.TotalBytes > 0) item.DownloadedBytes = item.TotalBytes;
+                    });
 
-                    if (item.SupportsRange && item.TotalBytes > 256 * 1024)
-                        await DownloadSegmentedAsync(item, partPath, cts.Token);
-                    else
-                        await DownloadSingleStreamAsync(item, partPath, cts.Token);
-
-                    if (File.Exists(item.SavePath)) File.Delete(item.SavePath);
-                    File.Move(partPath, item.SavePath);
+                    _store.SaveDownloads(Downloads);
+                    DownloadCompleted?.Invoke(item);
                 }
-
-                SetOnUi(() =>
+                catch (OperationCanceledException)
                 {
-                    item.Status = DownloadStatus.Completed;
-                    item.SpeedBytesPerSec = 0;
-                    if (item.TotalBytes > 0) item.DownloadedBytes = item.TotalBytes;
-                });
-
-                _store.SaveDownloads(Downloads);
-                DownloadCompleted?.Invoke(item);
-            }
-            catch (OperationCanceledException)
-            {
-                SetOnUi(() =>
+                    SetOnUi(() =>
+                    {
+                        item.Status = DownloadStatus.Paused;
+                        item.StatusNote = "";
+                        item.SpeedBytesPerSec = 0;
+                    });
+                    _store.SaveDownloads(Downloads);
+                }
+                catch (Exception ex)
                 {
-                    item.Status = DownloadStatus.Paused;
-                    item.SpeedBytesPerSec = 0;
-                });
-                _store.SaveDownloads(Downloads);
-            }
-            catch (Exception ex)
-            {
-                SetOnUi(() =>
+                    SetOnUi(() =>
+                    {
+                        item.Status = DownloadStatus.Error;
+                        item.StatusNote = "";
+                        item.ErrorMessage = ex.Message;
+                        item.SpeedBytesPerSec = 0;
+                    });
+                    _store.SaveDownloads(Downloads);
+                }
+                finally
                 {
-                    item.Status = DownloadStatus.Error;
-                    item.ErrorMessage = ex.Message;
-                    item.SpeedBytesPerSec = 0;
-                });
-                _store.SaveDownloads(Downloads);
-            }
-            finally
-            {
-                _activeCts.TryRemove(item.Id, out _);
-                cts.Dispose();
-                TryStartNextQueued();
+                    _activeCts.TryRemove(item.Id, out _);
+                    cts.Dispose();
+                    TryStartNextQueued();
 
-                if (_activeCts.IsEmpty && !Downloads.Any(d => d.Status == DownloadStatus.Queued))
-                    AllQueuedCompleted?.Invoke();
-            }
+                    bool anyQueued = false;
+                    SetOnUiSync(() => { anyQueued = Downloads.Any(d => d.Status == DownloadStatus.Queued); });
+                    if (_activeCts.IsEmpty && !anyQueued)
+                        AllQueuedCompleted?.Invoke();
+                }
+            });
         }
 
         private async Task DownloadSegmentedAsync(DownloadItem item, string partPath, CancellationToken ct)
@@ -279,9 +315,9 @@ namespace BDM.Services
                 {
                     long start = i * chunkSize;
                     long end = (i == segCount - 1) ? (total - 1) : (start + chunkSize - 1);
-                    segList.Add(new SegmentState { Index = i + 1, StartByte = start, EndByte = end, Downloaded = 0, StatusText = "Connecting" });
+                    segList.Add(new SegmentState { Index = i + 1, StartByte = start, EndByte = end, Downloaded = 0, StatusText = "Connecting..." });
                 }
-                SetOnUi(() =>
+                SetOnUiSync(() =>
                 {
                     item.Segments.Clear();
                     foreach (var s in segList) item.Segments.Add(s);
@@ -290,17 +326,21 @@ namespace BDM.Services
 
             if (!File.Exists(partPath))
             {
-                // Temp file was removed externally: reset offsets so we never write zero-filled corrupt gaps
-                SetOnUi(() =>
+                SetOnUiSync(() =>
                 {
-                    foreach (var s in item.Segments) s.Downloaded = 0;
+                    foreach (var s in item.Segments) s.ResetRawBytes();
                     item.DownloadedBytes = 0;
                 });
                 using var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
                 fs.SetLength(total);
             }
 
-            SetOnUi(() => item.Status = DownloadStatus.Downloading);
+            SetOnUi(() =>
+            {
+                item.Status = DownloadStatus.Downloading;
+                item.StatusNote = "Receiving data...";
+            });
+
             using SafeFileHandle handle = File.OpenHandle(partPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, FileOptions.Asynchronous);
 
             var segLock = new object();
@@ -308,22 +348,32 @@ namespace BDM.Services
             var speedTimer = Stopwatch.StartNew();
             var lastSavedUtc = DateTime.UtcNow;
 
+            List<SegmentState> trackedSegments = new();
+            SetOnUiSync(() => { trackedSegments = item.Segments.ToList(); });
+
             using var reporterCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var reporterTask = Task.Run(async () =>
             {
                 while (!reporterCts.IsCancellationRequested)
                 {
-                    try { await Task.Delay(350, reporterCts.Token); } catch { break; }
+                    try { await Task.Delay(250, reporterCts.Token).ConfigureAwait(false); } catch { break; }
                     double elapsed = speedTimer.Elapsed.TotalSeconds;
                     if (elapsed <= 0.05) continue;
                     long delta = Interlocked.Exchange(ref bytesSinceLastTick, 0);
                     speedTimer.Restart();
                     double speed = delta / elapsed;
+
+                    List<SegmentState> snapSegs;
                     long totalDone;
-                    lock (segLock) { totalDone = item.Segments.Sum(s => s.Downloaded); }
+                    lock (segLock)
+                    {
+                        snapSegs = trackedSegments.ToList();
+                        totalDone = snapSegs.Sum(s => s.RawDownloaded);
+                    }
 
                     SetOnUi(() =>
                     {
+                        foreach (var s in snapSegs) s.SyncUiFromRaw();
                         item.DownloadedBytes = totalDone;
                         item.SpeedBytesPerSec = speed;
                     });
@@ -336,27 +386,33 @@ namespace BDM.Services
                 }
             });
 
-            List<SegmentState> trackedSegments;
-            lock (segLock) { trackedSegments = item.Segments.ToList(); }
-
             async Task RunWorkerAsync(SegmentState initialSeg)
             {
                 SegmentState? seg = initialSeg;
                 while (seg != null && !ct.IsCancellationRequested)
                 {
-                    await DownloadSegmentRangeAsync(item, seg, handle, segLock, n => Interlocked.Add(ref bytesSinceLastTick, n), ct);
+                    await DownloadSegmentRangeAsync(item, seg, handle, segLock, n => Interlocked.Add(ref bytesSinceLastTick, n), ct).ConfigureAwait(false);
                     seg = TryStealHalfOfLargestSegment(item, trackedSegments, segLock);
                 }
             }
 
-            await Task.WhenAll(trackedSegments.ToList().Select(RunWorkerAsync));
+            await Task.WhenAll(trackedSegments.ToList().Select(RunWorkerAsync)).ConfigureAwait(false);
 
             reporterCts.Cancel();
-            try { await reporterTask; } catch { }
+            try { await reporterTask.ConfigureAwait(false); } catch { }
 
+            List<SegmentState> finalSegs;
             long finalDone;
-            lock (segLock) { finalDone = item.Segments.Sum(s => s.Downloaded); }
-            SetOnUi(() => item.DownloadedBytes = finalDone);
+            lock (segLock)
+            {
+                finalSegs = trackedSegments.ToList();
+                finalDone = finalSegs.Sum(s => s.RawDownloaded);
+            }
+            SetOnUi(() =>
+            {
+                foreach (var s in finalSegs) s.SyncUiFromRaw();
+                item.DownloadedBytes = finalDone;
+            });
         }
 
         private SegmentState? TryStealHalfOfLargestSegment(DownloadItem item, List<SegmentState> trackedSegments, object segLock)
@@ -371,7 +427,7 @@ namespace BDM.Services
 
                 if (largest == null) return null;
 
-                long currentPos = largest.StartByte + largest.Downloaded;
+                long currentPos = largest.StartByte + largest.RawDownloaded;
                 long mid = currentPos + (largest.EndByte - currentPos) / 2;
                 if (mid <= currentPos || mid >= largest.EndByte) return null;
 
@@ -381,7 +437,7 @@ namespace BDM.Services
                     StartByte = mid + 1,
                     EndByte = largest.EndByte,
                     Downloaded = 0,
-                    StatusText = "Boost"
+                    StatusText = "Connecting..."
                 };
                 largest.EndByte = mid;
                 trackedSegments.Add(stolen);
@@ -402,27 +458,27 @@ namespace BDM.Services
                 long startFrom, endAt;
                 lock (segLock)
                 {
-                    startFrom = seg.StartByte + seg.Downloaded;
+                    startFrom = seg.StartByte + seg.RawDownloaded;
                     endAt = seg.EndByte;
                 }
                 if (startFrom > endAt)
                 {
-                    SetOnUi(() => seg.StatusText = "Done");
+                    SetOnUi(() => seg.StatusText = "Complete");
                     return;
                 }
 
                 try
                 {
-                    SetOnUi(() => seg.StatusText = attempt == 0 ? "Receiving" : $"Retry {attempt}");
+                    SetOnUi(() => seg.StatusText = attempt == 0 ? "Receiving data..." : $"Retry {attempt}...");
                     using var req = BuildRequest(HttpMethod.Get, item.Url, item.Referrer, item.Cookies, item.UserAgent);
                     req.Headers.Range = new RangeHeaderValue(startFrom, endAt);
 
-                    using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                    using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                     resp.EnsureSuccessStatusCode();
                     if (startFrom > 0 && resp.StatusCode != HttpStatusCode.PartialContent)
                         throw new InvalidOperationException("Server ignored HTTP Range header (expected 206 Partial Content).");
 
-                    await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+                    await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                     byte[] buffer = new byte[64 * 1024];
                     long writePos = startFrom;
 
@@ -434,25 +490,28 @@ namespace BDM.Services
                         if (remaining <= 0) break;
 
                         int toRead = (int)Math.Min(buffer.Length, remaining);
-                        int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct);
+                        int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
                         if (read == 0) break;
 
-                        await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, read), writePos, ct);
+                        await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, read), writePos, ct).ConfigureAwait(false);
                         writePos += read;
 
-                        lock (segLock) { seg.Downloaded += read; }
+                        // Pure atomic increment — ZERO UI thread calls inside hot read loop!
+                        seg.AddRawBytes(read);
                         onBytes(read);
 
-                        int limitKB = item.SpeedLimitKBps > 0 ? item.SpeedLimitKBps : _settings.GlobalSpeedLimitKBps;
+                        int limitKB = (item.UseSpeedLimiter && item.SpeedLimitKBps > 0)
+                            ? item.SpeedLimitKBps
+                            : _settings.GlobalSpeedLimitKBps;
                         if (limitKB > 0)
                         {
-                            double perWorkerBps = (limitKB * 1024.0) / Math.Max(1, item.Segments.Count);
+                            double perWorkerBps = (limitKB * 1024.0) / Math.Max(1, item.MaxSegments);
                             int delayMs = (int)((read / perWorkerBps) * 1000);
-                            if (delayMs > 0) await Task.Delay(Math.Min(delayMs, 500), ct);
+                            if (delayMs > 0) await Task.Delay(Math.Min(delayMs, 500), ct).ConfigureAwait(false);
                         }
                     }
 
-                    SetOnUi(() => seg.StatusText = "Done");
+                    SetOnUi(() => seg.StatusText = "Complete");
                     return;
                 }
                 catch (OperationCanceledException)
@@ -464,26 +523,27 @@ namespace BDM.Services
                 {
                     attempt++;
                     if (attempt > maxRetries) throw;
-                    await Task.Delay(attempt * 1000, ct);
+                    await Task.Delay(attempt * 1000, ct).ConfigureAwait(false);
                 }
             }
         }
 
         private async Task DownloadSingleStreamAsync(DownloadItem item, string partPath, CancellationToken ct)
         {
-            var seg = new SegmentState { Index = 1, StartByte = 0, EndByte = Math.Max(0, item.TotalBytes - 1), Downloaded = 0, StatusText = "Receiving" };
-            SetOnUi(() =>
+            var seg = new SegmentState { Index = 1, StartByte = 0, EndByte = Math.Max(0, item.TotalBytes - 1), Downloaded = 0, StatusText = "Receiving data..." };
+            SetOnUiSync(() =>
             {
                 item.Segments.Clear();
                 item.Segments.Add(seg);
                 item.Status = DownloadStatus.Downloading;
+                item.StatusNote = "Receiving data...";
             });
 
             using var req = BuildRequest(HttpMethod.Get, item.Url, item.Referrer, item.Cookies, item.UserAgent);
-            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
 
-            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             await using var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.Read, 64 * 1024, true);
 
             byte[] buffer = new byte[64 * 1024];
@@ -493,13 +553,23 @@ namespace BDM.Services
 
             while (!ct.IsCancellationRequested)
             {
-                int read = await stream.ReadAsync(buffer, ct);
+                int read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
                 if (read == 0) break;
-                await fs.WriteAsync(buffer.AsMemory(0, read), ct);
+                await fs.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                 totalRead += read;
                 tickBytes += read;
+                seg.AddRawBytes(read);
 
-                if (sw.ElapsedMilliseconds >= 350)
+                int limitKB = (item.UseSpeedLimiter && item.SpeedLimitKBps > 0)
+                    ? item.SpeedLimitKBps
+                    : _settings.GlobalSpeedLimitKBps;
+                if (limitKB > 0)
+                {
+                    int delayMs = (int)((read / (limitKB * 1024.0)) * 1000);
+                    if (delayMs > 0) await Task.Delay(Math.Min(delayMs, 500), ct).ConfigureAwait(false);
+                }
+
+                if (sw.ElapsedMilliseconds >= 250)
                 {
                     double speed = tickBytes / sw.Elapsed.TotalSeconds;
                     tickBytes = 0;
@@ -509,7 +579,7 @@ namespace BDM.Services
                     {
                         item.DownloadedBytes = snap;
                         item.SpeedBytesPerSec = speed;
-                        seg.Downloaded = snap;
+                        seg.SyncUiFromRaw();
                     });
                 }
             }
@@ -520,7 +590,7 @@ namespace BDM.Services
                 if (item.TotalBytes <= 0) item.TotalBytes = totalRead;
                 seg.EndByte = Math.Max(0, totalRead - 1);
                 seg.Downloaded = totalRead;
-                seg.StatusText = "Done";
+                seg.StatusText = "Complete";
             });
         }
 
@@ -538,15 +608,18 @@ namespace BDM.Services
 
         public void StartAllQueued()
         {
-            foreach (var d in Downloads.Where(x => x.Status == DownloadStatus.Paused))
-                SetOnUi(() => d.Status = DownloadStatus.Queued);
+            SetOnUiSync(() =>
+            {
+                foreach (var d in Downloads.Where(x => x.Status == DownloadStatus.Paused))
+                    d.Status = DownloadStatus.Queued;
+            });
             TryStartNextQueued();
         }
 
         public void Delete(DownloadItem item, bool deleteFileFromDisk = false)
         {
             Pause(item);
-            SetOnUi(() => Downloads.Remove(item));
+            SetOnUiSync(() => Downloads.Remove(item));
             try
             {
                 var part = item.SavePath + ".bdm";
@@ -559,9 +632,9 @@ namespace BDM.Services
 
         public void DeleteCompleted()
         {
-            var done = Downloads.Where(d => d.Status == DownloadStatus.Completed).ToList();
-            SetOnUi(() =>
+            SetOnUiSync(() =>
             {
+                var done = Downloads.Where(d => d.Status == DownloadStatus.Completed).ToList();
                 foreach (var d in done) Downloads.Remove(d);
             });
             _store.SaveDownloads(Downloads);
@@ -623,6 +696,14 @@ namespace BDM.Services
         {
             if (Application.Current?.Dispatcher is { } d && !d.CheckAccess())
                 d.BeginInvoke(action);
+            else
+                action();
+        }
+
+        private static void SetOnUiSync(Action action)
+        {
+            if (Application.Current?.Dispatcher is { } d && !d.CheckAccess())
+                d.Invoke(action);
             else
                 action();
         }
