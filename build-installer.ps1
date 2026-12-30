@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$Version = "3.2.0"
+$Version = "3.3.1"
 
 Write-Host "1/3 Publishing BDM — Beg Download Manager v$Version (.NET 8 Lightweight win-x64)..." -ForegroundColor Cyan
 dotnet publish src/BDM/BDM.csproj -c Release -r win-x64 --no-self-contained -p:DebugType=none -p:DebugSymbols=false -o publish

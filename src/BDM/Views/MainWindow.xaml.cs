@@ -169,6 +169,8 @@ namespace BDM.Views
 
         private void BtnStartQueue_Click(object sender, RoutedEventArgs e) => _engine.StartAllQueued();
 
+        private void BtnStopQueue_Click(object sender, RoutedEventArgs e) => _engine.StopQueue();
+
         private void BtnStopAll_Click(object sender, RoutedEventArgs e) => _engine.PauseAll();
 
         private void BtnDeleteCompleted_Click(object sender, RoutedEventArgs e)

@@ -28,18 +28,21 @@ namespace BDM.Services
         private void Tick()
         {
             if (!_settings.SchedulerEnabled) return;
-            var nowHm = DateTime.Now.ToString("HH:mm");
+            var now = DateTime.Now;
+            var nowHm = now.ToString("HH:mm");
             if (nowHm == _lastTriggeredMinute) return;
 
-            if (nowHm == _settings.ScheduleStartTime)
+            if (TimeSpan.TryParse(_settings.ScheduleStartTime, out var startTs) &&
+                startTs.Hours == now.Hour && startTs.Minutes == now.Minute)
             {
                 _lastTriggeredMinute = nowHm;
                 _engine.StartAllQueued();
             }
-            else if (nowHm == _settings.ScheduleStopTime)
+            else if (TimeSpan.TryParse(_settings.ScheduleStopTime, out var stopTs) &&
+                     stopTs.Hours == now.Hour && stopTs.Minutes == now.Minute)
             {
                 _lastTriggeredMinute = nowHm;
-                _engine.PauseAll();
+                _engine.StopQueue();
             }
         }
 
@@ -49,7 +52,7 @@ namespace BDM.Services
             switch (_settings.OnQueueComplete)
             {
                 case QueueCompleteAction.CloseApp:
-                    Application.Current?.Dispatcher.Invoke(() => ((App)Application.Current).ShutdownApplication());
+                    Application.Current?.Dispatcher.BeginInvoke(() => ((App)Application.Current).ShutdownApplication());
                     break;
                 case QueueCompleteAction.SleepPc:
                     Process.Start(new ProcessStartInfo("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0") { CreateNoWindow = true, UseShellExecute = false });

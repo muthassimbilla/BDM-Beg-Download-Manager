@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
@@ -145,8 +146,16 @@ namespace BDM.Views
 
             try
             {
+                await Task.Delay(350, ct);
                 var probe = await _engine.ProbeUrlAsync(url, _referrer, _cookies, _userAgent, ct);
                 if (ct.IsCancellationRequested) return;
+
+                if (!string.IsNullOrWhiteSpace(probe.ErrorMessage))
+                {
+                    LblFileSize.Text = "Error";
+                    LblResumeInfo.Text = probe.ErrorMessage;
+                    return;
+                }
 
                 var cat = DownloadItem.DetectCategory(probe.FileName);
                 SelectCategory(cat);

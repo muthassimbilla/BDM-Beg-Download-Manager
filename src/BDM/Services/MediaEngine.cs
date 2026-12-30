@@ -57,8 +57,9 @@ namespace BDM.Services
             await SetupLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
-                http.DefaultRequestHeaders.UserAgent.ParseAdd("BDM/3.2");
+                using var handler = new SocketsHttpHandler { AllowAutoRedirect = true, ConnectTimeout = TimeSpan.FromSeconds(20) };
+                using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(15) };
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("BDM/3.3");
 
                 if (!File.Exists(YtDlpPath))
                 {
@@ -139,7 +140,7 @@ namespace BDM.Services
             File.Move(tmp, destPath, overwrite: true);
         }
 
-        public async Task DownloadMediaAsync(DownloadItem item, CancellationToken ct)
+        public async Task DownloadMediaAsync(DownloadItem item, AppSettings settings, CancellationToken ct)
         {
             await Task.Run(async () =>
             {
@@ -166,12 +167,20 @@ namespace BDM.Services
                     _       => "-f \"bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b\" --merge-output-format mp4"
                 };
 
+                int limitKB = (item.UseSpeedLimiter && item.SpeedLimitKBps > 0)
+                    ? item.SpeedLimitKBps
+                    : settings.GlobalSpeedLimitKBps;
+
                 var outTemplate = Path.Combine(folder, "%(title).120B.%(ext)s");
                 var argsSb = new StringBuilder();
-                argsSb.Append("--newline --progress --no-playlist --no-check-certificates --retries 5 --fragment-retries 5 --concurrent-fragments 4 ");
+                argsSb.Append("--no-simulate --newline --progress --no-playlist --no-mtime --no-check-certificates --retries 5 --fragment-retries 5 --concurrent-fragments 4 ");
                 argsSb.Append($"--ffmpeg-location \"{_toolsDir}\" ");
+                if (limitKB > 0)
+                    argsSb.Append($"--limit-rate {limitKB}K ");
+                if (!string.IsNullOrWhiteSpace(item.UserAgent))
+                    argsSb.Append($"--user-agent \"{item.UserAgent.Replace("\"", "")}\" ");
                 argsSb.Append($"{formatArg} ");
-                argsSb.Append($"--print after_move:BDM_FINAL_FILE:%(filepath)s ");
+                argsSb.Append("--print after_move:BDM_FINAL_FILE:%(filepath)s ");
                 argsSb.Append($"-o \"{outTemplate}\" \"{item.Url}\"");
 
                 var psi = new ProcessStartInfo
@@ -194,15 +203,16 @@ namespace BDM.Services
                     try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
                 });
 
+                var streamSeg = new SegmentState { Index = 1, StartByte = 0, EndByte = 99, StatusText = "Connecting..." };
                 SetOnUi(() =>
                 {
                     item.Status = DownloadStatus.Connecting;
                     item.StatusNote = "Fetching video info...";
                     item.Segments.Clear();
-                    item.Segments.Add(new SegmentState { Index = 1, StartByte = 0, EndByte = 100, StatusText = "Connecting..." });
+                    item.Segments.Add(streamSeg);
                 });
 
-                // CRITICAL: Drain stderr concurrently to prevent 4KB pipe deadlock!
+                // Drain stdout and stderr concurrently to guarantee zero pipe deadlock
                 var stderrLines = new List<string>();
                 var stderrTask = Task.Run(async () =>
                 {
@@ -240,7 +250,7 @@ namespace BDM.Services
                         {
                             item.Status = DownloadStatus.Merging;
                             item.StatusNote = "Merging video & audio...";
-                            if (item.Segments.Count > 0) item.Segments[0].StatusText = "Merging...";
+                            streamSeg.StatusText = "Merging A/V...";
                         });
                     }
                     else if (line.Contains("[ExtractAudio] Destination:"))
@@ -251,6 +261,7 @@ namespace BDM.Services
                         {
                             item.Status = DownloadStatus.Merging;
                             item.StatusNote = "Converting to MP3...";
+                            streamSeg.StatusText = "Converting MP3...";
                         });
                     }
                     else if (line.Contains("Destination:"))
@@ -273,7 +284,7 @@ namespace BDM.Services
                         var m = ProgressRegex.Match(line);
                         if (m.Success && double.TryParse(m.Groups["pct"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
                         {
-                            if (lastUiPush.ElapsedMilliseconds < 200 && pct < 100.0) continue;
+                            if (lastUiPush.ElapsedMilliseconds < 250 && pct < 100.0) continue;
                             lastUiPush.Restart();
 
                             string spdRaw = m.Groups["speed"].Value;
@@ -292,13 +303,11 @@ namespace BDM.Services
                                 {
                                     item.TotalBytes = total;
                                     item.DownloadedBytes = done;
+                                    streamSeg.EndByte = Math.Max(0, total - 1);
+                                    streamSeg.Downloaded = done;
                                 }
                                 item.SpeedBytesPerSec = speed;
-                                if (item.Segments.Count > 0)
-                                {
-                                    item.Segments[0].Downloaded = (long)pct;
-                                    item.Segments[0].StatusText = $"Receiving ({pct:F0}%)";
-                                }
+                                streamSeg.StatusText = $"Receiving ({pct:F1}%)";
                             });
                         }
                     }
@@ -307,7 +316,10 @@ namespace BDM.Services
                 await proc.WaitForExitAsync(ct).ConfigureAwait(false);
                 try { await stderrTask.ConfigureAwait(false); } catch { }
 
-                if (proc.ExitCode != 0 && !ct.IsCancellationRequested)
+                if (ct.IsCancellationRequested)
+                    throw new OperationCanceledException(ct);
+
+                if (proc.ExitCode != 0)
                 {
                     string errSummary;
                     lock (stderrLines)
@@ -318,24 +330,26 @@ namespace BDM.Services
                     throw new Exception(errSummary.Replace("ERROR:", "").Trim());
                 }
 
-                if (!string.IsNullOrWhiteSpace(finalDestination) && File.Exists(finalDestination))
+                if (string.IsNullOrWhiteSpace(finalDestination) || !File.Exists(finalDestination))
+                    throw new Exception("Video download finished but output file was not found on disk.");
+
+                var fi = new FileInfo(finalDestination);
+                if (fi.Length == 0)
+                    throw new Exception("Downloaded media file is empty (0 bytes).");
+
+                SetOnUi(() =>
                 {
-                    var fi = new FileInfo(finalDestination);
-                    SetOnUi(() =>
-                    {
-                        item.SavePath = finalDestination;
-                        item.FileName = fi.Name;
-                        item.Category = isAudioOnly ? "Audio" : "Videos";
-                        item.TotalBytes = fi.Length;
-                        item.DownloadedBytes = fi.Length;
-                        item.StatusNote = "";
-                        if (item.Segments.Count > 0)
-                        {
-                            item.Segments[0].Downloaded = 100;
-                            item.Segments[0].StatusText = "Complete";
-                        }
-                    });
-                }
+                    item.SavePath = finalDestination;
+                    item.FileName = fi.Name;
+                    item.Category = isAudioOnly ? "Audio" : "Videos";
+                    item.TotalBytes = fi.Length;
+                    item.DownloadedBytes = fi.Length;
+                    item.OverrideProgress = 100.0;
+                    item.StatusNote = "";
+                    streamSeg.EndByte = Math.Max(0, fi.Length - 1);
+                    streamSeg.Downloaded = fi.Length;
+                    streamSeg.StatusText = "Complete";
+                });
             }, ct).ConfigureAwait(false);
         }
 

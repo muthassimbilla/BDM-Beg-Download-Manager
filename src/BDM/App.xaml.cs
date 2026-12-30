@@ -63,7 +63,7 @@ namespace BDM
         {
             try { Scheduler.Dispose(); } catch { }
             try { Engine.PauseAll(); } catch { }
-            try { Store.SaveDownloads(Engine.Downloads); } catch { }
+            try { Engine.SaveState(synchronous: true); } catch { }
             try { Store.SaveSettings(Settings); } catch { }
             try { Bridge.Dispose(); } catch { }
             try { Tray.Dispose(); } catch { }

@@ -1,18 +1,46 @@
-# BDM — Beg Download Manager (v3.1)
+# BDM — Beg Download Manager (v3.3.1)
 
-**BDM (Beg Download Manager)** হলো .NET 8 (C# WPF) দিয়ে তৈরি একটি হালকা, ফাস্ট ও আসল IDM-স্টাইল Windows ডাউনলোড ম্যানেজার, যাতে **Velopack** ১-ক্লিক ইনস্টলার, অটো-ক্যাটাগরি ফোল্ডার, `yt-dlp` + `FFmpeg` ভিডিও ইঞ্জিন, Chrome/Edge এক্সটেনশন এবং **Telegram অটো-নোটিফিকেশন ও স্টোরেজ ক্লিনআপসহ Ultra-Fast GitHub Actions বিল্ড** রয়েছে।
+**BDM — Beg Download Manager** is a lightweight, native C# (.NET 8 WPF) multi-threaded Windows download manager with an IDM-inspired desktop layout, Velopack 1-click installer & auto-updater, Chrome/Edge browser extension, `yt-dlp` + `FFmpeg` online video engine, and automated GitHub Actions + Telegram Bot release delivery.
 
-## মূল ফিচারসমূহ
-- **আসল IDM-স্টাইল UI:** টপ মেনু বার, আইকনিক বড় টুলবার, বাম ক্যাটাগরি প্যানেল, মাল্টি-কলাম টেবিল, ডার্ক/লাইট মোড এবং লাইভ স্পিড গ্রাফ।
-- **অটো-সর্টেড ফোল্ডার:** `Programs`, `Videos`, `Audio`, `Photos`, `Documents`, `Compressed` ফোল্ডারে অটো সাজানো (রিডাইরেক্ট লিংকেও কাজ করে)।
-- **হাই-স্পিড মাল্টি-থ্রেড ইঞ্জিন:** ১–১৬ সেগমেন্ট প্যারালাল ডাউনলোড, ডাইনামিক স্প্লিটিং, ৫ সেকেন্ড পরপর ক্র্যাশ-সেফ চেকপয়েন্ট এবং Expired Link Refresh।
-- **ভিডিও ইঞ্জিন + ফ্লোটিং বাটন:** `yt-dlp` + `FFmpeg` দিয়ে YouTube/Facebook/HLS/DASH ডাউনলোড এবং ব্রাউজারে *"Download with BDM"* ফ্লোটিং বাটন (জিরো ডাবল-ডাউনলোড ফিক্সসহ)।
+---
 
-## Telegram Bot নোটিফিকেশন সেটআপ (GitHub Secrets)
-আপনার GitHub রিপোজিটরির **Settings → Secrets and variables → Actions → New repository secret**-এ দুটি সিক্রেট যোগ করুন:
-1. `TELEGRAM_BOT_TOKEN` — আপনার Telegram BotFather টোকেন
-2. `TELEGRAM_CHAT_ID` — আপনার Telegram Chat বা Channel ID
+## Prerequisites (Local Build)
+- **Windows 10 / 11 (x64)**
+- **.NET 8 SDK** (`dotnet --version` should report `8.0.x`) — https://dotnet.microsoft.com/download/dotnet/8.0
+- Optional (for packaging installer locally): **Velopack CLI** (`dotnet tool install -g vpk --version 1.2.161`)
 
-- **বিল্ড সফল হলে:** এক্সটেনশন জিপ ও ইনস্টলার (৫০ MB-এর নিচে হলে সরাসরি, নইলে ডাউনলোড লিংকসহ) টেলিগ্রামে চলে আসবে।
-- **বিল্ড এরর হলে:** প্রজেক্টের নাম ও ভার্সনসহ `BDM-v3.1.0-Build-Error.txt` ফাইল টেলিগ্রামে পাঠিয়ে দেবে।
-- **অটো ক্লিনআপ ও ফাস্ট বিল্ড:** NuGet + Velopack ক্যাশিংয়ের কারণে পরের বিল্ডগুলো অতি দ্রুত হবে এবং প্রতিটি নতুন বিল্ডের সময় পুরনো ফেইল্ড রান ও অতিরিক্ত আর্টিফ্যাক্ট অটো-ডিলিট হয়ে যাবে।
+## Build & Run Locally (CLI)
+```powershell
+# 1. Restore & build Debug
+dotnet build src/BDM/BDM.csproj
+
+# 2. Run directly from source
+dotnet run --project src/BDM/BDM.csproj
+
+# 3. Publish lightweight framework-dependent Release build
+dotnet publish src/BDM/BDM.csproj -c Release -r win-x64 --no-self-contained -p:DebugType=none -p:DebugSymbols=false -o publish
+```
+
+## Build Velopack Setup.exe Locally
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build-installer.ps1
+```
+Output files are created in `.\Releases\`:
+- `BDM-win-Setup.exe` (~3–5 MB lightweight installer; automatically bootstraps `.NET 8 Desktop Runtime` if missing)
+- `BDM-win-Portable.zip`
+
+## Automated GitHub Actions + Telegram Delivery
+Pushing to `main` or tagging `v*` triggers `.github/workflows/build-release.yml` on `windows-latest`:
+1. Restores & publishes lightweight `win-x64` (`--no-self-contained`) with NuGet + `vpk 1.2.161` caching.
+2. Packs `BDM-win-Setup.exe` with Velopack (`--framework net8.0-x64-desktop`) and zips `extension/` into `BDM-v3.3.1-Chrome-Extension.zip`.
+3. Sends built artifacts (or `BDM-v3.3.1-Build-Error.txt` on failure) to Telegram using GitHub Repository Secrets:
+   - `TELEGRAM_BOT_TOKEN`
+   - `TELEGRAM_CHAT_ID`
+4. Auto-deletes previous failed/cancelled runs and retains only the 2 newest artifacts (3-day retention).
+
+## Important: Fully Exit Old Tray Version Before Installing a New Version
+BDM minimizes to the Windows System Tray when you close the main window (`X`) so browser downloads keep working in the background. Before installing a new `BDM-win-Setup.exe`:
+1. Click the **`^`** (Show hidden icons) arrow near the Windows taskbar clock (bottom-right).
+2. Right-click the **BDM** tray icon and click **Exit**.
+3. (Optional check) Open Task Manager (`Ctrl+Shift+Esc`) and confirm no `BDM.exe` process is running.
+4. Run the new `BDM-win-Setup.exe` and verify the window titlebar shows **`BDM — Beg Download Manager 3.3.1`**.

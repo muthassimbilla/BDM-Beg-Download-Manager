@@ -1,7 +1,7 @@
 <Window x:Class="BDM.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BDM — Beg Download Manager 3.2.0" Height="620" Width="1080" MinHeight="480" MinWidth="860"
+        Title="BDM — Beg Download Manager 3.3.1" Height="620" Width="1080" MinHeight="480" MinWidth="860"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgWindow}"
         Foreground="{DynamicResource TextPrimary}"
@@ -40,6 +40,7 @@
                 <MenuItem Header="Delete All Completed" Click="BtnDeleteCompleted_Click" />
                 <MenuItem Header="Scheduler..." Click="BtnScheduler_Click" />
                 <MenuItem Header="Start Queue" Click="BtnStartQueue_Click" />
+                <MenuItem Header="Stop Queue" Click="BtnStopQueue_Click" />
                 <MenuItem Header="Options..." Click="BtnSettings_Click" />
             </MenuItem>
             <MenuItem Header="_View">
@@ -161,6 +162,17 @@
                         </StackPanel>
                     </Button>
 
+                    <!-- Stop Queue -->
+                    <Button Click="BtnStopQueue_Click" Style="{StaticResource IdmToolButton}">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Grid Width="26" Height="26">
+                                <Rectangle Width="6" Height="16" HorizontalAlignment="Left" Margin="5,0,0,0" Fill="#EA580C" RadiusX="1" RadiusY="1" />
+                                <Rectangle Width="6" Height="16" HorizontalAlignment="Right" Margin="0,0,5,0" Fill="#EA580C" RadiusX="1" RadiusY="1" />
+                            </Grid>
+                            <TextBlock Text="Stop Queue" FontSize="11" Margin="0,3,0,0" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
                     <!-- Batch Grabber -->
                     <Button Click="BtnBatch_Click" Style="{StaticResource IdmToolButton}">
                         <StackPanel HorizontalAlignment="Center">
@@ -217,9 +229,9 @@
                             <RadioButton Content="📂 All Downloads" Tag="All" IsChecked="True" Checked="Category_Checked" Style="{StaticResource NavButton}" FontWeight="SemiBold" />
                             <RadioButton Content="    📦 Compressed" Tag="Compressed" Checked="Category_Checked" Style="{StaticResource NavButton}" />
                             <RadioButton Content="    📄 Documents" Tag="Documents" Checked="Category_Checked" Style="{StaticResource NavButton}" />
-                            <RadioButton Content="    🎵 Audio / Music" Tag="Audio" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                            <RadioButton Content="    🎵 Music" Tag="Audio" Checked="Category_Checked" Style="{StaticResource NavButton}" />
                             <RadioButton Content="    💻 Programs" Tag="Programs" Checked="Category_Checked" Style="{StaticResource NavButton}" />
-                            <RadioButton Content="    🎬 Videos" Tag="Videos" Checked="Category_Checked" Style="{StaticResource NavButton}" />
+                            <RadioButton Content="    🎬 Video" Tag="Videos" Checked="Category_Checked" Style="{StaticResource NavButton}" />
                             <RadioButton Content="    🖼 Photos" Tag="Photos" Checked="Category_Checked" Style="{StaticResource NavButton}" />
                             <RadioButton Content="    📎 General" Tag="General" Checked="Category_Checked" Style="{StaticResource NavButton}" />
 

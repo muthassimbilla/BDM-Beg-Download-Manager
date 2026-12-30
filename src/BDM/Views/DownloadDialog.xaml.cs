@@ -27,7 +27,7 @@ namespace BDM.Views
             _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
             _uiTimer.Tick += (_, _) => UpdateWindowState();
             _uiTimer.Start();
-            Closed += (_, _) => _uiTimer.Stop();
+            Closed += (_, _) => { _uiTimer.Stop(); _engine.SaveState(); };
         }
 
         private void UpdateWindowState()
@@ -95,6 +95,11 @@ namespace BDM.Views
                 Process.Start(new ProcessStartInfo(Path.GetDirectoryName(_item.SavePath)!) { UseShellExecute = true });
         }
 
-        private void BtnCancelClose_Click(object sender, RoutedEventArgs e) => Close();
+        private void BtnCancelClose_Click(object sender, RoutedEventArgs e)
+        {
+            if (_item.Status is DownloadStatus.Downloading or DownloadStatus.Connecting or DownloadStatus.Merging or DownloadStatus.Queued)
+                _engine.Pause(_item);
+            Close();
+        }
     }
 }

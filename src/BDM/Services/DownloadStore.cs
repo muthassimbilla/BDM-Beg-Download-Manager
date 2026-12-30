@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
-using System.Windows;
 using BDM.Models;
 
 namespace BDM.Services
@@ -15,7 +13,7 @@ namespace BDM.Services
         private readonly string _dataDir;
         private readonly string _downloadsFile;
         private readonly string _settingsFile;
-        private readonly object _lock = new();
+        private readonly object _fileLock = new();
         private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
         public DownloadStore()
@@ -30,7 +28,7 @@ namespace BDM.Services
 
         public AppSettings LoadSettings()
         {
-            lock (_lock)
+            lock (_fileLock)
             {
                 try
                 {
@@ -44,11 +42,17 @@ namespace BDM.Services
 
         public void SaveSettings(AppSettings settings)
         {
+            string json = JsonSerializer.Serialize(settings, JsonOpts);
             Task.Run(() =>
             {
-                lock (_lock)
+                lock (_fileLock)
                 {
-                    try { File.WriteAllText(_settingsFile, JsonSerializer.Serialize(settings, JsonOpts)); }
+                    try
+                    {
+                        string tmp = _settingsFile + ".tmp";
+                        File.WriteAllText(tmp, json);
+                        File.Move(tmp, _settingsFile, overwrite: true);
+                    }
                     catch { }
                 }
             });
@@ -56,7 +60,7 @@ namespace BDM.Services
 
         public List<DownloadItem> LoadDownloads()
         {
-            lock (_lock)
+            lock (_fileLock)
             {
                 try
                 {
@@ -67,6 +71,9 @@ namespace BDM.Services
                         {
                             if (item.Status is DownloadStatus.Downloading or DownloadStatus.Connecting or DownloadStatus.Merging)
                                 item.Status = DownloadStatus.Paused;
+                            // Ensure raw atomic counters match persisted Downloaded offsets
+                            foreach (var seg in item.Segments)
+                                seg.Downloaded = seg.Downloaded;
                         }
                         return items;
                     }
@@ -76,34 +83,26 @@ namespace BDM.Services
             }
         }
 
-        public void SaveDownloads(ObservableCollection<DownloadItem> downloads)
+        public void SaveDownloads(IEnumerable<DownloadItem> snapshot, bool synchronous = false)
         {
-            List<DownloadItem> snapshot;
-            try
+            var copy = snapshot.ToList();
+            void WriteNow()
             {
-                if (Application.Current?.Dispatcher is { } d && !d.CheckAccess())
-                    snapshot = d.Invoke(() => downloads.ToList());
-                else
-                    snapshot = downloads.ToList();
-            }
-            catch
-            {
-                return;
-            }
-
-            Task.Run(() =>
-            {
-                lock (_lock)
+                lock (_fileLock)
                 {
                     try
                     {
+                        string json = JsonSerializer.Serialize(copy, JsonOpts);
                         string tmp = _downloadsFile + ".tmp";
-                        File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot, JsonOpts));
+                        File.WriteAllText(tmp, json);
                         File.Move(tmp, _downloadsFile, overwrite: true);
                     }
                     catch { }
                 }
-            });
+            }
+
+            if (synchronous) WriteNow();
+            else Task.Run(WriteNow);
         }
     }
 }
