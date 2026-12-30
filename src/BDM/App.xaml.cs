@@ -32,6 +32,7 @@ namespace BDM
 
             Bridge = new LocalBridgeServer(Settings.BridgePort);
             Bridge.DownloadRequested += req => Dispatcher.BeginInvoke(() => MainWin.HandleExternalDownload(req));
+            Bridge.BatchDownloadRequested += req => Dispatcher.BeginInvoke(() => MainWin.HandleExternalBatchDownload(req));
             Bridge.FocusRequested += () => Dispatcher.BeginInvoke(() => MainWin.BringToFront());
             Bridge.Start();
 

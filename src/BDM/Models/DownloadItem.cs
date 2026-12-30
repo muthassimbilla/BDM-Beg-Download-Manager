@@ -112,6 +112,10 @@ namespace BDM.Models
         private string _category = "General";
         private string _description = "";
         private string _mediaQuality = "best";
+        private string _cookiesBrowser = "None";
+        private bool _downloadSubtitles = false;
+        private string _subtitleLanguages = "en";
+        private int _queueOrder = 0;
         private long _totalBytes = -1;
         private long _downloadedBytes;
         private double _speedBytesPerSec;
@@ -129,6 +133,8 @@ namespace BDM.Models
         public string? Referrer { get; set; }
         public string? Cookies { get; set; }
         public string? UserAgent { get; set; }
+        public string? AuthUsername { get; set; }
+        public string? AuthPasswordProtected { get; set; } // DPAPI-encrypted at rest
         public bool IsMediaStream { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.Now;
 
@@ -162,6 +168,36 @@ namespace BDM.Models
             set { if (_mediaQuality == value) return; _mediaQuality = value; OnPropertyChanged(); }
         }
 
+        public string CookiesBrowser
+        {
+            get => _cookiesBrowser;
+            set { if (_cookiesBrowser == value) return; _cookiesBrowser = string.IsNullOrWhiteSpace(value) ? "None" : value; OnPropertyChanged(); }
+        }
+
+        public bool DownloadSubtitles
+        {
+            get => _downloadSubtitles;
+            set { if (_downloadSubtitles == value) return; _downloadSubtitles = value; OnPropertyChanged(); }
+        }
+
+        public string SubtitleLanguages
+        {
+            get => _subtitleLanguages;
+            set { if (_subtitleLanguages == value) return; _subtitleLanguages = string.IsNullOrWhiteSpace(value) ? "en" : value; OnPropertyChanged(); }
+        }
+
+        public int QueueOrder
+        {
+            get => _queueOrder;
+            set
+            {
+                if (_queueOrder == value) return;
+                _queueOrder = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(QueueColumnDisplay));
+            }
+        }
+
         public long TotalBytes
         {
             get => _totalBytes;
@@ -171,11 +207,13 @@ namespace BDM.Models
                 _totalBytes = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(SizeDisplay));
+                OnPropertyChanged(nameof(SizeSortKey));
                 OnPropertyChanged(nameof(FileSizeOnlyDisplay));
                 OnPropertyChanged(nameof(DownloadedWithPercentDisplay));
                 OnPropertyChanged(nameof(ProgressPercent));
                 OnPropertyChanged(nameof(ProgressText));
                 OnPropertyChanged(nameof(EtaDisplay));
+                OnPropertyChanged(nameof(EtaSortKey));
             }
         }
 
@@ -188,10 +226,12 @@ namespace BDM.Models
                 _downloadedBytes = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(SizeDisplay));
+                OnPropertyChanged(nameof(SizeSortKey));
                 OnPropertyChanged(nameof(DownloadedWithPercentDisplay));
                 OnPropertyChanged(nameof(ProgressPercent));
                 OnPropertyChanged(nameof(ProgressText));
                 OnPropertyChanged(nameof(EtaDisplay));
+                OnPropertyChanged(nameof(EtaSortKey));
             }
         }
 
@@ -218,7 +258,9 @@ namespace BDM.Models
                 _speedBytesPerSec = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(SpeedDisplay));
+                OnPropertyChanged(nameof(SpeedSortKey));
                 OnPropertyChanged(nameof(EtaDisplay));
+                OnPropertyChanged(nameof(EtaSortKey));
             }
         }
 
@@ -233,7 +275,9 @@ namespace BDM.Models
                 OnPropertyChanged(nameof(StatusDisplay));
                 OnPropertyChanged(nameof(QueueColumnDisplay));
                 OnPropertyChanged(nameof(SpeedDisplay));
+                OnPropertyChanged(nameof(SpeedSortKey));
                 OnPropertyChanged(nameof(EtaDisplay));
+                OnPropertyChanged(nameof(EtaSortKey));
             }
         }
 
@@ -277,6 +321,23 @@ namespace BDM.Models
         public ObservableCollection<SegmentState> Segments { get; set; } = new();
 
         [JsonIgnore]
+        public long SizeSortKey => TotalBytes > 0 ? TotalBytes : DownloadedBytes;
+
+        [JsonIgnore]
+        public double SpeedSortKey => Status == DownloadStatus.Downloading ? SpeedBytesPerSec : -1;
+
+        [JsonIgnore]
+        public double EtaSortKey
+        {
+            get
+            {
+                if (Status != DownloadStatus.Downloading || SpeedBytesPerSec <= 0 || TotalBytes <= 0)
+                    return double.MaxValue;
+                return Math.Max(0, TotalBytes - DownloadedBytes) / SpeedBytesPerSec;
+            }
+        }
+
+        [JsonIgnore]
         public double ProgressPercent
         {
             get
@@ -310,7 +371,7 @@ namespace BDM.Models
         [JsonIgnore]
         public string SpeedDisplay => Status == DownloadStatus.Downloading && SpeedBytesPerSec > 0
             ? $"{FormatBytes((long)SpeedBytesPerSec)}/sec"
-            : "";
+            : "-";
 
         [JsonIgnore]
         public string ResumeCapabilityDisplay => IsMediaStream
@@ -318,14 +379,14 @@ namespace BDM.Models
             : (SupportsRange ? "Yes" : "No");
 
         [JsonIgnore]
-        public string QueueColumnDisplay => Status == DownloadStatus.Queued ? "Main" : "";
+        public string QueueColumnDisplay => QueueOrder > 0 ? $"#{QueueOrder}" : "";
 
         [JsonIgnore]
         public string EtaDisplay
         {
             get
             {
-                if (Status != DownloadStatus.Downloading || SpeedBytesPerSec <= 0 || TotalBytes <= 0) return "";
+                if (Status != DownloadStatus.Downloading || SpeedBytesPerSec <= 0 || TotalBytes <= 0) return "-";
                 var rem = Math.Max(0, TotalBytes - DownloadedBytes);
                 var secs = rem / SpeedBytesPerSec;
                 if (secs > 86400 * 7) return ">7 days";

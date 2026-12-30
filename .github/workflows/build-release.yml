@@ -44,7 +44,42 @@ jobs:
           restore-keys: |
             win-dotnet8-vpk12161-
 
-      - name: Publish & Pack Velopack Installer (with error log capture)
+      - name: Cache Bundled Video Engine (yt-dlp + ffmpeg)
+        id: cache-tools
+        uses: actions/cache@v4
+        with:
+          path: .bundled-tools
+          key: win-media-tools-v1
+
+      - name: Fetch yt-dlp.exe & ffmpeg.exe at Build Time (if not cached)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Path ".bundled-tools" -Force | Out-Null
+
+          if (-not (Test-Path ".bundled-tools/yt-dlp.exe")) {
+            Write-Host "Fetching latest yt-dlp.exe..." -ForegroundColor Cyan
+            curl.exe -fsSL -o ".bundled-tools/yt-dlp.exe" "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+          }
+
+          if (-not (Test-Path ".bundled-tools/ffmpeg.exe")) {
+            Write-Host "Fetching ffmpeg-release-essentials.zip (extracting ffmpeg.exe only)..." -ForegroundColor Cyan
+            curl.exe -fsSL -o "$env:TEMP/ffmpeg.zip" "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [System.IO.Compression.ZipFile]::OpenRead("$env:TEMP/ffmpeg.zip")
+            try {
+              $entry = $zip.Entries | Where-Object { $_.Name -ieq "ffmpeg.exe" } | Select-Object -First 1
+              if (-not $entry) { throw "ffmpeg.exe not found inside archive" }
+              [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path (Get-Location) ".bundled-tools/ffmpeg.exe"), $true)
+            } finally {
+              $zip.Dispose()
+              Remove-Item "$env:TEMP/ffmpeg.zip" -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+          Get-ChildItem ".bundled-tools" | Format-Table Name, Length
+
+      - name: Publish & Pack Velopack Installer (with bundled tools & error log capture)
         id: build_step
         shell: pwsh
         run: |
@@ -61,19 +96,24 @@ jobs:
           "Time UTC: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss UTC')" | Add-Content $logFile
           "============================================" | Add-Content $logFile
 
-          Write-Host ">>> Step 1/3: Publishing BDM (.NET 8 Framework-Dependent Lightweight win-x64)..." -ForegroundColor Cyan
+          Write-Host ">>> Step 1/4: Publishing BDM (.NET 8 Framework-Dependent Lightweight win-x64)..." -ForegroundColor Cyan
           dotnet publish src/BDM/BDM.csproj -c Release -r win-x64 --no-self-contained -p:DebugType=none -p:DebugSymbols=false -o publish *>&1 | Tee-Object -FilePath $logFile -Append
           if ($LASTEXITCODE -ne 0) {
             Write-Error "dotnet publish failed with exit code $LASTEXITCODE"
             exit $LASTEXITCODE
           }
 
-          Write-Host ">>> Step 2/3: Checking Velopack CLI (vpk 1.2.161)..." -ForegroundColor Cyan
+          Write-Host ">>> Step 2/4: Bundling yt-dlp.exe & ffmpeg.exe into publish/tools/..." -ForegroundColor Cyan
+          New-Item -ItemType Directory -Path "publish/tools" -Force | Out-Null
+          Copy-Item ".bundled-tools/yt-dlp.exe" "publish/tools/yt-dlp.exe" -Force
+          Copy-Item ".bundled-tools/ffmpeg.exe" "publish/tools/ffmpeg.exe" -Force
+
+          Write-Host ">>> Step 3/4: Checking Velopack CLI (vpk 1.2.161)..." -ForegroundColor Cyan
           if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) {
             dotnet tool install -g vpk --version 1.2.161 *>&1 | Tee-Object -FilePath $logFile -Append
           }
 
-          Write-Host ">>> Step 3/3: Packing Velopack Installer..." -ForegroundColor Cyan
+          Write-Host ">>> Step 4/4: Packing Velopack Installer..." -ForegroundColor Cyan
           vpk pack -u BDM -v $ver -p publish -e BDM.exe --framework net8.0-x64-desktop --icon src/BDM/Assets/icon.ico --splashImage src/BDM/Assets/splash.png --packTitle "BDM — Beg Download Manager" -o Releases *>&1 | Tee-Object -FilePath $logFile -Append
           if ($LASTEXITCODE -ne 0) {
             Write-Error "vpk pack failed with exit code $LASTEXITCODE"
@@ -109,7 +149,7 @@ jobs:
           $setupExe = Get-ChildItem -Path Releases -Filter "*Setup.exe" | Select-Object -First 1
           $extZip   = Get-ChildItem -Path Releases -Filter "*Chrome-Extension.zip" | Select-Object -First 1
 
-          $msg = "✅ <b>BDM — Beg Download Manager v$ver</b>`nBuild Succeeded!`n🔗 <a href=`"$runUrl`">View Build &amp; Artifacts</a>"
+          $msg = "✅ <b>BDM — Beg Download Manager v$ver</b>`nBuild Succeeded (with bundled yt-dlp + FFmpeg)!`n🔗 <a href=`"$runUrl`">View Build &amp; Artifacts</a>"
           curl.exe -s -X POST "https://api.telegram.org/bot$env:TG_TOKEN/sendMessage" `
             -d "chat_id=$env:TG_CHAT" `
             -d "parse_mode=HTML" `
@@ -164,7 +204,6 @@ jobs:
           $repo = "${{ github.repository }}"
           $currentRunId = [long]"${{ github.run_id }}"
 
-          # 1. Delete all previous FAILED or CANCELLED workflow runs
           try {
             $runsJson = gh api "repos/$repo/actions/runs?per_page=50" | ConvertFrom-Json
             foreach ($r in $runsJson.workflow_runs) {
@@ -175,7 +214,6 @@ jobs:
             }
           } catch { Write-Host "Run cleanup warning: $_" }
 
-          # 2. Keep only the 2 newest artifacts, delete older ones to stay well under storage limit
           try {
             $artJson = gh api "repos/$repo/actions/artifacts?per_page=50" | ConvertFrom-Json
             $oldArts = $artJson.artifacts | Sort-Object created_at -Descending | Select-Object -Skip 2

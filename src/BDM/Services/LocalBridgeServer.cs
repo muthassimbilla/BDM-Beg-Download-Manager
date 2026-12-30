@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -17,6 +19,14 @@ namespace BDM.Services
         public string? UserAgent { get; set; }
     }
 
+    public class ExternalBatchDownloadRequest
+    {
+        public List<string> Urls { get; set; } = new();
+        public string? Referrer { get; set; }
+        public string? Cookies { get; set; }
+        public string? UserAgent { get; set; }
+    }
+
     public class LocalBridgeServer : IDisposable
     {
         private readonly HttpListener _listener = new();
@@ -25,6 +35,7 @@ namespace BDM.Services
 
         public bool IsRunning { get; private set; }
         public event Action<ExternalDownloadRequest>? DownloadRequested;
+        public event Action<ExternalBatchDownloadRequest>? BatchDownloadRequested;
         public event Action? FocusRequested;
 
         public LocalBridgeServer(int port = 47892)
@@ -91,7 +102,7 @@ namespace BDM.Services
                 string path = ctx.Request.Url?.AbsolutePath ?? "/";
                 if (path == "/api/ping")
                 {
-                    await WriteJsonAsync(ctx.Response, 200, new { ok = true, app = "BDM", version = "3.3.1" });
+                    await WriteJsonAsync(ctx.Response, 200, new { ok = true, app = "BDM", version = "3.4.0" });
                 }
                 else if (path == "/api/focus")
                 {
@@ -115,6 +126,32 @@ namespace BDM.Services
                     else
                     {
                         await WriteJsonAsync(ctx.Response, 400, new { ok = false, error = "Invalid HTTP/HTTPS URL" });
+                    }
+                }
+                else if (path == "/api/batch" && ctx.Request.HttpMethod == "POST")
+                {
+                    using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+                    var body = await reader.ReadToEndAsync();
+                    var req = JsonSerializer.Deserialize<ExternalBatchDownloadRequest>(body,
+                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+                    var validUrls = (req?.Urls ?? new List<string>())
+                        .Select(u => u?.Trim() ?? "")
+                        .Where(u => Uri.TryCreate(u, UriKind.Absolute, out var uri) &&
+                                    (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Take(500)
+                        .ToList();
+
+                    if (req != null && validUrls.Count > 0)
+                    {
+                        req.Urls = validUrls;
+                        BatchDownloadRequested?.Invoke(req);
+                        await WriteJsonAsync(ctx.Response, 200, new { ok = true, count = validUrls.Count });
+                    }
+                    else
+                    {
+                        await WriteJsonAsync(ctx.Response, 400, new { ok = false, error = "No valid HTTP/HTTPS URLs provided" });
                     }
                 }
                 else

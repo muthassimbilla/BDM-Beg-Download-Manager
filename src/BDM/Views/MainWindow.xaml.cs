@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -23,6 +26,11 @@ namespace BDM.Views
         private readonly DispatcherTimer _uiTimer;
         private string _activeFilter = "All";
         private string _lastClipboardUrl = "";
+
+        private GridViewColumnHeader? _lastSortHeader;
+        private ListSortDirection _lastSortDirection = ListSortDirection.Ascending;
+
+        private static readonly Regex UrlExtractRegex = new(@"https?://[^\s<>""'()]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         public MainWindow(DownloadEngine engine, AppSettings settings, SchedulerService scheduler, MediaEngine media)
         {
@@ -46,6 +54,26 @@ namespace BDM.Views
             _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             _uiTimer.Tick += UiTimer_Tick;
             _uiTimer.Start();
+
+            Loaded += MainWindow_Loaded;
+        }
+
+        private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (_settings.AutoCheckYtDlpUpdate)
+            {
+                try
+                {
+                    var check = await _media.CheckForYtDlpUpdateAsync(_settings);
+                    if (check.HasUpdate && !string.IsNullOrWhiteSpace(check.LatestVersion))
+                    {
+                        App.Tray.ShowNotification(
+                            "yt-dlp Update Available",
+                            $"yt-dlp {check.CurrentVersion} -> {check.LatestVersion}. Open Options -> Video Engine to update.");
+                    }
+                }
+                catch { }
+            }
         }
 
         private void UpdateMediaButtonLabel()
@@ -58,7 +86,10 @@ namespace BDM.Views
             int active = _engine.Downloads.Count(d => d.Status is DownloadStatus.Downloading or DownloadStatus.Merging or DownloadStatus.Connecting);
             double speed = _engine.GetGlobalSpeed();
             string sched = _settings.SchedulerEnabled ? $"  |  Scheduler: {_settings.ScheduleStartTime}-{_settings.ScheduleStopTime}" : "";
-            LblGlobalSpeed.Text = $"Total: {_engine.Downloads.Count}  |  Active: {active}  |  Transfer Rate: {DownloadItem.FormatBytes((long)speed)}/sec{sched}";
+            string proxy = !string.IsNullOrWhiteSpace(_settings.ProxyType) && !_settings.ProxyType.Equals("None", StringComparison.OrdinalIgnoreCase)
+                ? $"  |  Proxy: {_settings.ProxyType}"
+                : "";
+            LblGlobalSpeed.Text = $"Total: {_engine.Downloads.Count}  |  Active: {active}  |  Transfer Rate: {DownloadItem.FormatBytes((long)speed)}/sec{sched}{proxy}";
             LblBridgeStatus.Text = App.Bridge.IsRunning
                 ? $"Browser Integration: Active (Port {_settings.BridgePort})"
                 : "Browser Integration: Offline";
@@ -122,7 +153,7 @@ namespace BDM.Views
         {
             if (_settings.ShowDownloadInfoPopup)
             {
-                var dlg = new AddUrlDialog(_engine, _settings, req.Url, req.FileName, req.Referrer, req.Cookies, req.UserAgent);
+                var dlg = new AddUrlDialog(_engine, _settings, _media, req.Url, req.FileName, req.Referrer, req.Cookies, req.UserAgent);
                 if (IsVisible) dlg.Owner = this;
                 dlg.Topmost = true;
                 dlg.Loaded += (_, _) => dlg.Topmost = false;
@@ -142,10 +173,17 @@ namespace BDM.Views
             }
         }
 
+        public void HandleExternalBatchDownload(ExternalBatchDownloadRequest req)
+        {
+            BringToFront();
+            var dlg = new BatchDownloadDialog(_engine, _settings, req.Urls, req.Referrer, req.Cookies, req.UserAgent) { Owner = this };
+            dlg.ShowDialog();
+        }
+
         public void OpenAddUrlDialog(string? prefillUrl = null)
         {
             BringToFront();
-            var dlg = new AddUrlDialog(_engine, _settings, prefillUrl) { Owner = this };
+            var dlg = new AddUrlDialog(_engine, _settings, _media, prefillUrl) { Owner = this };
             if (dlg.ShowDialog() == true && dlg.CreatedItem != null && dlg.StartImmediately)
                 new DownloadDialog(dlg.CreatedItem, _engine) { Owner = this }.Show();
         }
@@ -172,6 +210,134 @@ namespace BDM.Views
         private void BtnStopQueue_Click(object sender, RoutedEventArgs e) => _engine.StopQueue();
 
         private void BtnStopAll_Click(object sender, RoutedEventArgs e) => _engine.PauseAll();
+
+        private void MoveSelectedQueueItem(QueueMoveDirection direction)
+        {
+            if (DownloadListView.SelectedItem is not DownloadItem item) return;
+            if (_engine.MoveQueueItem(item, direction))
+            {
+                _downloadsView.Refresh();
+                DownloadListView.SelectedItem = item;
+                DownloadListView.ScrollIntoView(item);
+            }
+        }
+
+        private void BtnMoveTop_Click(object sender, RoutedEventArgs e) => MoveSelectedQueueItem(QueueMoveDirection.Top);
+        private void BtnMoveUp_Click(object sender, RoutedEventArgs e) => MoveSelectedQueueItem(QueueMoveDirection.Up);
+        private void BtnMoveDown_Click(object sender, RoutedEventArgs e) => MoveSelectedQueueItem(QueueMoveDirection.Down);
+        private void BtnMoveBottom_Click(object sender, RoutedEventArgs e) => MoveSelectedQueueItem(QueueMoveDirection.Bottom);
+
+        private void GridViewColumnHeader_Click(object sender, RoutedEventArgs e)
+        {
+            if (e.OriginalSource is not GridViewColumnHeader header || header.Tag is not string sortProp || string.IsNullOrWhiteSpace(sortProp))
+                return;
+
+            ListSortDirection direction = ListSortDirection.Ascending;
+            if (_lastSortHeader == header)
+            {
+                direction = _lastSortDirection == ListSortDirection.Ascending
+                    ? ListSortDirection.Descending
+                    : ListSortDirection.Ascending;
+            }
+
+            // Remove arrow from previously sorted header
+            if (_lastSortHeader != null && _lastSortHeader.Content is string prevText)
+                _lastSortHeader.Content = prevText.Replace(" ▲", "").Replace(" ▼", "");
+
+            string baseText = (header.Content?.ToString() ?? "").Replace(" ▲", "").Replace(" ▼", "");
+            header.Content = baseText + (direction == ListSortDirection.Ascending ? " ▲" : " ▼");
+
+            _downloadsView.SortDescriptions.Clear();
+            _downloadsView.SortDescriptions.Add(new SortDescription(sortProp, direction));
+            _downloadsView.Refresh();
+
+            _lastSortHeader = header;
+            _lastSortDirection = direction;
+        }
+
+        private List<string> ExtractDroppedUrls(IDataObject data)
+        {
+            var urls = new List<string>();
+            try
+            {
+                if (data.GetDataPresent(DataFormats.UnicodeText) || data.GetDataPresent(DataFormats.Text))
+                {
+                    var text = (data.GetData(DataFormats.UnicodeText) ?? data.GetData(DataFormats.Text)) as string;
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        foreach (Match m in UrlExtractRegex.Matches(text))
+                        {
+                            var u = m.Value.TrimEnd('.', ',', ';', ')', ']');
+                            if (Uri.TryCreate(u, UriKind.Absolute, out var uri) &&
+                                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                                urls.Add(u);
+                        }
+                    }
+                }
+
+                if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] files)
+                {
+                    foreach (var file in files)
+                    {
+                        if (file.EndsWith(".url", StringComparison.OrdinalIgnoreCase) && File.Exists(file))
+                        {
+                            foreach (var line in File.ReadAllLines(file))
+                            {
+                                if (line.StartsWith("URL=", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    var u = line.Substring(4).Trim();
+                                    if (Uri.TryCreate(u, UriKind.Absolute, out var uri) &&
+                                        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                                        urls.Add(u);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return urls.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private void Window_DragOver(object sender, DragEventArgs e)
+        {
+            var urls = ExtractDroppedUrls(e.Data);
+            if (urls.Count > 0)
+            {
+                e.Effects = DragDropEffects.Copy;
+                DropOverlay.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+                DropOverlay.Visibility = Visibility.Collapsed;
+            }
+            e.Handled = true;
+        }
+
+        private void Window_DragLeave(object sender, DragEventArgs e)
+        {
+            DropOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void Window_Drop(object sender, DragEventArgs e)
+        {
+            DropOverlay.Visibility = Visibility.Collapsed;
+            var urls = ExtractDroppedUrls(e.Data);
+            e.Handled = true;
+
+            if (urls.Count == 1)
+            {
+                OpenAddUrlDialog(urls[0]);
+            }
+            else if (urls.Count > 1)
+            {
+                BringToFront();
+                var dlg = new BatchDownloadDialog(_engine, _settings, urls) { Owner = this };
+                dlg.ShowDialog();
+            }
+        }
 
         private void BtnDeleteCompleted_Click(object sender, RoutedEventArgs e)
         {
@@ -279,10 +445,11 @@ namespace BDM.Views
 
         private void BtnSettings_Click(object sender, RoutedEventArgs e)
         {
-            var dlg = new SettingsDialog(_settings) { Owner = this };
+            var dlg = new SettingsDialog(_settings, _media) { Owner = this };
             if (dlg.ShowDialog() == true)
             {
                 StartupService.SetStartWithWindows(_settings.StartWithWindows);
+                _engine.RebuildHttpClient();
                 App.Store.SaveSettings(_settings);
             }
         }
@@ -294,7 +461,8 @@ namespace BDM.Views
             {
                 await _media.EnsureToolsAsync(status => Dispatcher.BeginInvoke(() => TxtMediaLabel.Text = status.Length > 14 ? "Installing..." : status));
                 UpdateMediaButtonLabel();
-                MessageBox.Show("yt-dlp & FFmpeg are installed and ready for YouTube, Facebook, TikTok, HLS & DASH downloads!",
+                string ver = await _media.GetYtDlpVersionAsync();
+                MessageBox.Show($"yt-dlp ({ver}) & FFmpeg are installed and ready!\n\nTo update yt-dlp anytime, open Options -> Video Engine (yt-dlp).",
                     "Video Engine Ready", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)

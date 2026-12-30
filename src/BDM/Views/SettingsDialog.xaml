@@ -1,54 +1,152 @@
 <Window x:Class="BDM.Views.SettingsDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BDM Options" Height="455" Width="530" ResizeMode="NoResize"
+        Title="BDM Options" Height="500" Width="560" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
         Icon="/Assets/icon.ico"
         Background="{DynamicResource BgDialog}" Foreground="{DynamicResource TextPrimary}">
-    <Grid Margin="18">
+    <Grid Margin="14">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <StackPanel>
-            <TextBlock Text="Default Download Folder" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
-            <DockPanel Margin="0,0,0,12">
-                <Button DockPanel.Dock="Right" Content="Browse..." Click="BtnBrowseFolder_Click"
-                        Style="{StaticResource GhostButton}" MinWidth="74" Margin="6,0,0,0" />
-                <TextBox x:Name="TxtFolder" Style="{StaticResource ModernTextBox}" />
-            </DockPanel>
+        <TabControl Grid.Row="0" Background="{DynamicResource BgWindow}" BorderBrush="{DynamicResource BorderSubtle}">
+            <!-- Tab 1: General -->
+            <TabItem Header="General">
+                <StackPanel Margin="14,12">
+                    <TextBlock Text="Default Download Folder" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                    <DockPanel Margin="0,0,0,12">
+                        <Button DockPanel.Dock="Right" Content="Browse..." Click="BtnBrowseFolder_Click"
+                                Style="{StaticResource GhostButton}" MinWidth="74" Margin="6,0,0,0" />
+                        <TextBox x:Name="TxtFolder" Style="{StaticResource ModernTextBox}" />
+                    </DockPanel>
 
-            <Grid Margin="0,0,0,12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Margin="0,0,6,0">
-                    <TextBlock Text="Connections (1-16)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
-                    <TextBox x:Name="TxtSegments" Style="{StaticResource ModernTextBox}" />
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,6,0">
+                            <TextBlock Text="Connections (1-16)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                            <TextBox x:Name="TxtSegments" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="3,0,3,0">
+                            <TextBlock Text="Max Simultaneous (1-10)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                            <TextBox x:Name="TxtMaxConcurrent" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Margin="6,0,0,0">
+                            <TextBlock Text="Speed Limit KB/s (0=Max)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                            <TextBox x:Name="TxtSpeedLimit" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Text="GitHub Releases URL (for Velopack Auto-Update)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                    <TextBox x:Name="TxtRepoUrl" Style="{StaticResource ModernTextBox}" Margin="0,0,0,14" />
+
+                    <CheckBox x:Name="ChkAutoCat" Content="Auto-organize files into category folders (Video, Music, Programs, Photos...)" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8" />
+                    <CheckBox x:Name="ChkInfoPopup" Content="Show 'Download File Info' popup before starting browser downloads" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8" />
+                    <CheckBox x:Name="ChkClipboard" Content="Monitor clipboard for direct file &amp; video URLs" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8" />
+                    <CheckBox x:Name="ChkStartup" Content="Start BDM automatically with Windows" Foreground="{DynamicResource TextPrimary}" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" Margin="3,0,3,0">
-                    <TextBlock Text="Max Simultaneous (1-10)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
-                    <TextBox x:Name="TxtMaxConcurrent" Style="{StaticResource ModernTextBox}" />
+            </TabItem>
+
+            <!-- Tab 2: Video Engine (yt-dlp) -->
+            <TabItem Header="Video Engine (yt-dlp)">
+                <StackPanel Margin="14,12">
+                    <TextBlock Text="yt-dlp Version &amp; Updater" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <Border Background="{DynamicResource BgDialog}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="3" Padding="10,8" Margin="0,0,0,10">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,8">
+                                <TextBlock Text="Current yt-dlp:" FontSize="12" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <TextBlock x:Name="LblYtDlpVersion" Text="Checking..." FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <Button x:Name="BtnCheckYtDlp" Content="Check for yt-dlp update" Click="BtnCheckYtDlp_Click"
+                                        Style="{StaticResource GhostButton}" Margin="0,0,8,0" />
+                                <Button x:Name="BtnUpdateYtDlp" Content="Update yt-dlp" Click="BtnUpdateYtDlp_Click"
+                                        Style="{StaticResource PrimaryButton}" />
+                            </StackPanel>
+                            <TextBlock x:Name="LblYtDlpStatus" Text="" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <CheckBox x:Name="ChkAutoCheckYtDlp" Content="Auto-check for yt-dlp updates when BDM starts"
+                              Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,14" />
+
+                    <TextBlock Text="Default Cookies-from-Browser (for age-restricted / login videos)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                    <ComboBox x:Name="CmbCookiesBrowser" Height="28" Margin="0,0,0,14">
+                        <ComboBoxItem Content="None" Tag="None" />
+                        <ComboBoxItem Content="Chrome" Tag="chrome" />
+                        <ComboBoxItem Content="Edge" Tag="edge" />
+                        <ComboBoxItem Content="Firefox" Tag="firefox" />
+                    </ComboBox>
+
+                    <CheckBox x:Name="ChkDefaultSubs" Content="Download subtitles by default (.srt, includes auto-generated)"
+                              Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8" />
+                    <DockPanel>
+                        <TextBlock Text="Default subtitle languages:" FontSize="12" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBox x:Name="TxtDefaultSubLangs" Style="{StaticResource ModernTextBox}" ToolTip="Comma-separated language codes, e.g. en, bn, en,bn, or all" />
+                    </DockPanel>
+                    <TextBlock Text="Examples: en, bn, en,bn, all (saved as .srt next to the video)" FontSize="11" Foreground="{DynamicResource TextMuted}" Margin="0,4,0,0" />
                 </StackPanel>
-                <StackPanel Grid.Column="2" Margin="6,0,0,0">
-                    <TextBlock Text="Speed Limit KB/s (0=Max)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
-                    <TextBox x:Name="TxtSpeedLimit" Style="{StaticResource ModernTextBox}" />
+            </TabItem>
+
+            <!-- Tab 3: Proxy -->
+            <TabItem Header="Proxy">
+                <StackPanel Margin="14,12">
+                    <TextBlock Text="Proxy settings apply to both normal downloads and yt-dlp video downloads."
+                               FontSize="11.5" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,12" />
+
+                    <TextBlock Text="Proxy Type" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                    <ComboBox x:Name="CmbProxyType" Height="28" Margin="0,0,0,12" SelectionChanged="CmbProxyType_SelectionChanged">
+                        <ComboBoxItem Content="None" Tag="None" />
+                        <ComboBoxItem Content="HTTP" Tag="HTTP" />
+                        <ComboBoxItem Content="SOCKS5" Tag="SOCKS5" />
+                    </ComboBox>
+
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="3*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Proxy Host / IP" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                            <TextBox x:Name="TxtProxyHost" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Port" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                            <TextBox x:Name="TxtProxyPort" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Username (optional)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                            <TextBox x:Name="TxtProxyUser" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Password (DPAPI encrypted)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
+                            <PasswordBox x:Name="PwdProxyPass" Height="28" Padding="6,4"
+                                         Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}"
+                                         BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Text="Proxy password is encrypted at rest using Windows DPAPI (CurrentUser) and is never stored in plain text."
+                               FontSize="11" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,6,0,0" />
                 </StackPanel>
-            </Grid>
+            </TabItem>
+        </TabControl>
 
-            <TextBlock Text="GitHub Releases URL (for Velopack Auto-Update)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4" />
-            <TextBox x:Name="TxtRepoUrl" Style="{StaticResource ModernTextBox}" Margin="0,0,0,14" />
-
-            <CheckBox x:Name="ChkAutoCat" Content="Auto-organize files into category folders (Video, Music, Programs, Photos...)" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8" />
-            <CheckBox x:Name="ChkInfoPopup" Content="Show 'Download File Info' popup before starting browser downloads" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8" />
-            <CheckBox x:Name="ChkClipboard" Content="Monitor clipboard for direct file &amp; video URLs" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8" />
-            <CheckBox x:Name="ChkStartup" Content="Start BDM automatically with Windows" Foreground="{DynamicResource TextPrimary}" />
-        </StackPanel>
-
-        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right">
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button Content="Cancel" Click="BtnCancel_Click" IsCancel="True" Style="{StaticResource GhostButton}" Margin="0,0,8,0" />
             <Button Content="Save" Click="BtnSave_Click" IsDefault="True" Style="{StaticResource PrimaryButton}" />
         </StackPanel>

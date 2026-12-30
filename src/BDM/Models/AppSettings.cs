@@ -32,5 +32,18 @@ namespace BDM.Models
         public string ScheduleStartTime { get; set; } = "02:00"; // HH:mm
         public string ScheduleStopTime { get; set; } = "06:00";  // HH:mm
         public QueueCompleteAction OnQueueComplete { get; set; } = QueueCompleteAction.None;
+
+        // v3.4.0 — Video Engine (yt-dlp) settings (safe defaults for v3.3.x settings.json)
+        public bool AutoCheckYtDlpUpdate { get; set; } = false;
+        public string DefaultCookiesBrowser { get; set; } = "None"; // None, chrome, edge, firefox
+        public bool DefaultDownloadSubtitles { get; set; } = false;
+        public string DefaultSubtitleLanguages { get; set; } = "en";
+
+        // v3.4.0 — Proxy settings (password stored DPAPI-encrypted only)
+        public string ProxyType { get; set; } = "None"; // None, HTTP, SOCKS5
+        public string ProxyHost { get; set; } = "";
+        public int ProxyPort { get; set; } = 8080;
+        public string ProxyUsername { get; set; } = "";
+        public string ProxyPasswordProtected { get; set; } = "";
     }
 }

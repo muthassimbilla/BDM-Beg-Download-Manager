@@ -8,6 +8,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -16,6 +17,14 @@ using BDM.Models;
 
 namespace BDM.Services
 {
+    public enum QueueMoveDirection
+    {
+        Top,
+        Up,
+        Down,
+        Bottom
+    }
+
     public class ProbeResult
     {
         public string FileName { get; set; } = "download.bin";
@@ -31,7 +40,7 @@ namespace BDM.Services
         private readonly DownloadStore _store;
         private readonly AppSettings _settings;
         private readonly MediaEngine _media;
-        private readonly HttpClient _http;
+        private volatile HttpClient _http = null!;
         private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeCts = new();
         private readonly object _listLock = new();
         private readonly List<DownloadItem> _threadSafeList = new();
@@ -47,6 +56,17 @@ namespace BDM.Services
             _settings = settings;
             _media = media;
 
+            RebuildHttpClient();
+
+            foreach (var item in _store.LoadDownloads())
+            {
+                Downloads.Add(item);
+                _threadSafeList.Add(item);
+            }
+        }
+
+        public void RebuildHttpClient()
+        {
             var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = true,
@@ -56,15 +76,33 @@ namespace BDM.Services
                 PooledConnectionLifetime = TimeSpan.FromMinutes(5),
                 ConnectTimeout = TimeSpan.FromSeconds(20)
             };
-            _http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-            _http.DefaultRequestHeaders.UserAgent.ParseAdd(
+
+            if (!string.IsNullOrWhiteSpace(_settings.ProxyType) &&
+                !_settings.ProxyType.Equals("None", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(_settings.ProxyHost))
+            {
+                string scheme = _settings.ProxyType.Equals("SOCKS5", StringComparison.OrdinalIgnoreCase) ? "socks5" : "http";
+                int port = _settings.ProxyPort is > 0 and <= 65535 ? _settings.ProxyPort : 8080;
+                var proxy = new WebProxy($"{scheme}://{_settings.ProxyHost.Trim()}:{port}");
+                if (!string.IsNullOrWhiteSpace(_settings.ProxyUsername))
+                {
+                    string pass = SecretProtector.Unprotect(_settings.ProxyPasswordProtected);
+                    proxy.Credentials = new NetworkCredential(_settings.ProxyUsername.Trim(), pass);
+                }
+                handler.UseProxy = true;
+                handler.Proxy = proxy;
+            }
+            else
+            {
+                handler.UseProxy = false;
+                handler.Proxy = null;
+            }
+
+            var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
 
-            foreach (var item in _store.LoadDownloads())
-            {
-                Downloads.Add(item);
-                _threadSafeList.Add(item);
-            }
+            _http = client;
         }
 
         public List<DownloadItem> GetDownloadsSnapshot()
@@ -77,7 +115,8 @@ namespace BDM.Services
             _store.SaveDownloads(GetDownloadsSnapshot(), synchronous);
         }
 
-        public async Task<ProbeResult> ProbeUrlAsync(string url, string? referrer = null, string? cookies = null, string? userAgent = null, CancellationToken ct = default)
+        public async Task<ProbeResult> ProbeUrlAsync(string url, string? referrer = null, string? cookies = null,
+            string? userAgent = null, string? authUsername = null, string? authPasswordPlain = null, CancellationToken ct = default)
         {
             return await Task.Run(async () =>
             {
@@ -87,18 +126,18 @@ namespace BDM.Services
                     using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     probeCts.CancelAfter(TimeSpan.FromSeconds(15));
 
-                    using var req = BuildRequest(HttpMethod.Get, url, referrer, cookies, userAgent);
+                    var http = _http;
+                    using var req = BuildRequest(HttpMethod.Get, url, referrer, cookies, userAgent, authUsername, authPasswordPlain);
                     req.Headers.Range = new RangeHeaderValue(0, 0);
-                    using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, probeCts.Token).ConfigureAwait(false);
+                    using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, probeCts.Token).ConfigureAwait(false);
 
                     result.StatusCode = resp.StatusCode;
                     result.FinalUrl = resp.RequestMessage?.RequestUri?.ToString() ?? url;
 
                     if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
                     {
-                        // Server rejected Range: 0-0 (e.g., empty or dynamic stream) -> fallback plain HEAD/GET
-                        using var fallbackReq = BuildRequest(HttpMethod.Head, result.FinalUrl, referrer, cookies, userAgent);
-                        using var fbResp = await _http.SendAsync(fallbackReq, HttpCompletionOption.ResponseHeadersRead, probeCts.Token).ConfigureAwait(false);
+                        using var fallbackReq = BuildRequest(HttpMethod.Head, result.FinalUrl, referrer, cookies, userAgent, authUsername, authPasswordPlain);
+                        using var fbResp = await http.SendAsync(fallbackReq, HttpCompletionOption.ResponseHeadersRead, probeCts.Token).ConfigureAwait(false);
                         result.StatusCode = fbResp.StatusCode;
                         result.FinalUrl = fbResp.RequestMessage?.RequestUri?.ToString() ?? result.FinalUrl;
                         if (fbResp.IsSuccessStatusCode)
@@ -139,11 +178,11 @@ namespace BDM.Services
                 }
                 catch (HttpRequestException ex)
                 {
-                    result.ErrorMessage = $"Network error: {ex.Message}";
+                    result.ErrorMessage = $"Network error: {SecretProtector.RedactSecrets(ex.Message)}";
                 }
                 catch (Exception ex)
                 {
-                    result.ErrorMessage = ex.Message;
+                    result.ErrorMessage = SecretProtector.RedactSecrets(ex.Message);
                 }
                 return result;
             }, ct).ConfigureAwait(false);
@@ -151,7 +190,9 @@ namespace BDM.Services
 
         public DownloadItem AddDownload(string url, string? customFileName = null, string? customFolder = null, int? segments = null,
             string? referrer = null, string? cookies = null, string? userAgent = null, bool startImmediately = true,
-            string? customCategory = null, string? description = null, string? mediaQuality = null)
+            string? customCategory = null, string? description = null, string? mediaQuality = null,
+            string? cookiesBrowser = null, bool? downloadSubtitles = null, string? subtitleLanguages = null,
+            string? authUsername = null, string? authPasswordPlain = null)
         {
             var existingActive = GetDownloadsSnapshot().FirstOrDefault(d =>
                 string.Equals(d.Url, url, StringComparison.OrdinalIgnoreCase) &&
@@ -174,6 +215,13 @@ namespace BDM.Services
             Directory.CreateDirectory(folder);
 
             var savePath = GetUniquePath(Path.Combine(folder, fileName));
+
+            int nextOrder;
+            lock (_listLock)
+            {
+                nextOrder = _threadSafeList.Count > 0 ? _threadSafeList.Max(x => x.QueueOrder) + 1 : 1;
+            }
+
             var item = new DownloadItem
             {
                 Url = url,
@@ -182,6 +230,12 @@ namespace BDM.Services
                 Category = category,
                 Description = description ?? "",
                 MediaQuality = string.IsNullOrWhiteSpace(mediaQuality) ? "best" : mediaQuality,
+                CookiesBrowser = string.IsNullOrWhiteSpace(cookiesBrowser) ? _settings.DefaultCookiesBrowser : cookiesBrowser,
+                DownloadSubtitles = downloadSubtitles ?? _settings.DefaultDownloadSubtitles,
+                SubtitleLanguages = string.IsNullOrWhiteSpace(subtitleLanguages) ? _settings.DefaultSubtitleLanguages : subtitleLanguages,
+                AuthUsername = string.IsNullOrWhiteSpace(authUsername) ? null : authUsername.Trim(),
+                AuthPasswordProtected = string.IsNullOrEmpty(authPasswordPlain) ? null : SecretProtector.Protect(authPasswordPlain),
+                QueueOrder = nextOrder,
                 IsMediaStream = isMedia,
                 MaxSegments = Math.Clamp(segments ?? _settings.DefaultSegments, 1, 16),
                 Referrer = referrer,
@@ -190,14 +244,63 @@ namespace BDM.Services
                 Status = DownloadStatus.Queued
             };
 
-            lock (_listLock) { _threadSafeList.Insert(0, item); }
-            SetOnUi(() => Downloads.Insert(0, item));
+            lock (_listLock) { _threadSafeList.Add(item); }
+            SetOnUi(() => Downloads.Add(item));
             SaveState();
 
             if (startImmediately)
                 TryStartNextQueued(item);
 
             return item;
+        }
+
+        public bool MoveQueueItem(DownloadItem item, QueueMoveDirection direction)
+        {
+            List<DownloadItem> ordered;
+            lock (_listLock)
+            {
+                int idx = _threadSafeList.IndexOf(item);
+                if (idx < 0) return false;
+
+                int targetIdx = direction switch
+                {
+                    QueueMoveDirection.Top => 0,
+                    QueueMoveDirection.Up => Math.Max(0, idx - 1),
+                    QueueMoveDirection.Down => Math.Min(_threadSafeList.Count - 1, idx + 1),
+                    QueueMoveDirection.Bottom => _threadSafeList.Count - 1,
+                    _ => idx
+                };
+
+                if (targetIdx == idx) return false;
+
+                _threadSafeList.RemoveAt(idx);
+                _threadSafeList.Insert(targetIdx, item);
+
+                for (int i = 0; i < _threadSafeList.Count; i++)
+                    _threadSafeList[i].QueueOrder = i + 1;
+
+                ordered = _threadSafeList.ToList();
+            }
+
+            SetOnUi(() =>
+            {
+                int currentIdx = Downloads.IndexOf(item);
+                int desiredIdx = ordered.IndexOf(item);
+                if (currentIdx >= 0 && desiredIdx >= 0 && currentIdx != desiredIdx)
+                    Downloads.Move(currentIdx, desiredIdx);
+            });
+
+            SaveState();
+            return true;
+        }
+
+        private void RenumberQueueOrders()
+        {
+            lock (_listLock)
+            {
+                for (int i = 0; i < _threadSafeList.Count; i++)
+                    _threadSafeList[i].QueueOrder = i + 1;
+            }
         }
 
         public void TryStartNextQueued(DownloadItem? preferred = null)
@@ -215,7 +318,10 @@ namespace BDM.Services
 
             while (_activeCts.Count < max)
             {
-                var next = GetDownloadsSnapshot().FirstOrDefault(d => d.Status == DownloadStatus.Queued && !_activeCts.ContainsKey(d.Id));
+                var next = GetDownloadsSnapshot()
+                    .Where(d => d.Status == DownloadStatus.Queued && !_activeCts.ContainsKey(d.Id))
+                    .OrderBy(d => d.QueueOrder)
+                    .FirstOrDefault();
                 if (next == null) break;
                 _ = StartOrResumeAsync(next);
             }
@@ -257,9 +363,13 @@ namespace BDM.Services
                     }
                     else
                     {
+                        string? plainPass = string.IsNullOrWhiteSpace(item.AuthPasswordProtected)
+                            ? null
+                            : SecretProtector.Unprotect(item.AuthPasswordProtected);
+
                         if (item.TotalBytes <= 0 || item.Segments.Count == 0)
                         {
-                            var probe = await ProbeUrlAsync(item.Url, item.Referrer, item.Cookies, item.UserAgent, cts.Token).ConfigureAwait(false);
+                            var probe = await ProbeUrlAsync(item.Url, item.Referrer, item.Cookies, item.UserAgent, item.AuthUsername, plainPass, cts.Token).ConfigureAwait(false);
                             if (!string.IsNullOrWhiteSpace(probe.ErrorMessage) && IsPermanentHttpStatus(probe.StatusCode))
                                 throw new InvalidOperationException(probe.ErrorMessage);
 
@@ -302,11 +412,10 @@ namespace BDM.Services
                         var partPath = item.SavePath + ".bdm";
 
                         if (item.SupportsRange && item.TotalBytes > 256 * 1024)
-                            await DownloadSegmentedAsync(item, partPath, cts.Token).ConfigureAwait(false);
+                            await DownloadSegmentedAsync(item, partPath, plainPass, cts.Token).ConfigureAwait(false);
                         else
-                            await DownloadSingleStreamAsync(item, partPath, cts.Token).ConfigureAwait(false);
+                            await DownloadSingleStreamAsync(item, partPath, plainPass, cts.Token).ConfigureAwait(false);
 
-                        // INTEGRITY VERIFICATION: Never mark a missing or truncated partial file as Complete!
                         if (!File.Exists(partPath))
                             throw new IOException("Temporary download file is missing on disk.");
 
@@ -351,7 +460,7 @@ namespace BDM.Services
                     {
                         item.Status = DownloadStatus.Error;
                         item.StatusNote = "";
-                        item.ErrorMessage = ex.Message;
+                        item.ErrorMessage = SecretProtector.RedactSecrets(ex.Message);
                         item.SpeedBytesPerSec = 0;
                     });
                     SaveState();
@@ -369,7 +478,7 @@ namespace BDM.Services
             });
         }
 
-        private async Task DownloadSegmentedAsync(DownloadItem item, string partPath, CancellationToken ct)
+        private async Task DownloadSegmentedAsync(DownloadItem item, string partPath, string? plainPass, CancellationToken ct)
         {
             int segCount = Math.Clamp(item.MaxSegments, 1, 16);
             long total = item.TotalBytes;
@@ -406,7 +515,6 @@ namespace BDM.Services
             }
             else
             {
-                // Verify pre-allocated part file length matches expected total
                 var fi = new FileInfo(partPath);
                 if (fi.Length != total)
                 {
@@ -468,7 +576,7 @@ namespace BDM.Services
                 SegmentState? seg = initialSeg;
                 while (seg != null && !ct.IsCancellationRequested)
                 {
-                    await DownloadSegmentRangeAsync(item, seg, handle, segLock, n => Interlocked.Add(ref bytesSinceLastTick, n), ct).ConfigureAwait(false);
+                    await DownloadSegmentRangeAsync(item, seg, handle, segLock, plainPass, n => Interlocked.Add(ref bytesSinceLastTick, n), ct).ConfigureAwait(false);
                     seg = TryStealHalfOfLargestSegment(item, trackedSegments, segLock);
                 }
             }
@@ -479,7 +587,6 @@ namespace BDM.Services
             }
             finally
             {
-                // ALWAYS flush exact segment offsets to UI & JSON-serialized properties even on Pause/Cancel/Error!
                 reporterCts.Cancel();
                 try { await reporterTask.ConfigureAwait(false); } catch { }
 
@@ -533,7 +640,7 @@ namespace BDM.Services
         }
 
         private async Task DownloadSegmentRangeAsync(DownloadItem item, SegmentState seg, SafeFileHandle handle,
-            object segLock, Action<long> onBytes, CancellationToken ct)
+            object segLock, string? plainPass, Action<long> onBytes, CancellationToken ct)
         {
             const int maxRetries = 4;
             int attempt = 0;
@@ -555,10 +662,11 @@ namespace BDM.Services
                 try
                 {
                     SetOnUi(() => seg.StatusText = attempt == 0 ? "Receiving data..." : $"Retry {attempt}/{maxRetries}...");
-                    using var req = BuildRequest(HttpMethod.Get, item.Url, item.Referrer, item.Cookies, item.UserAgent);
+                    var http = _http;
+                    using var req = BuildRequest(HttpMethod.Get, item.Url, item.Referrer, item.Cookies, item.UserAgent, item.AuthUsername, plainPass);
                     req.Headers.Range = new RangeHeaderValue(startFrom, endAt);
 
-                    using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                     if (!resp.IsSuccessStatusCode)
                     {
                         var err = FormatHttpError(resp.StatusCode);
@@ -626,7 +734,7 @@ namespace BDM.Services
                 }
                 catch (InvalidOperationException)
                 {
-                    throw; // Permanent HTTP error (401/403/404) or Range unsupported -> fail immediately with clear message
+                    throw;
                 }
                 catch
                 {
@@ -637,7 +745,7 @@ namespace BDM.Services
             }
         }
 
-        private async Task DownloadSingleStreamAsync(DownloadItem item, string partPath, CancellationToken ct)
+        private async Task DownloadSingleStreamAsync(DownloadItem item, string partPath, string? plainPass, CancellationToken ct)
         {
             var seg = new SegmentState { Index = 1, StartByte = 0, EndByte = Math.Max(0, item.TotalBytes - 1), Downloaded = 0, StatusText = "Receiving data..." };
             SetOnUi(() =>
@@ -648,8 +756,9 @@ namespace BDM.Services
                 item.StatusNote = "Receiving data...";
             });
 
-            using var req = BuildRequest(HttpMethod.Get, item.Url, item.Referrer, item.Cookies, item.UserAgent);
-            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            var http = _http;
+            using var req = BuildRequest(HttpMethod.Get, item.Url, item.Referrer, item.Cookies, item.UserAgent, item.AuthUsername, plainPass);
+            using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
                 throw new InvalidOperationException(FormatHttpError(resp.StatusCode));
 
@@ -762,6 +871,7 @@ namespace BDM.Services
         {
             Pause(item);
             lock (_listLock) { _threadSafeList.Remove(item); }
+            RenumberQueueOrders();
             SetOnUi(() => Downloads.Remove(item));
             try
             {
@@ -780,6 +890,7 @@ namespace BDM.Services
             {
                 foreach (var d in done) _threadSafeList.Remove(d);
             }
+            RenumberQueueOrders();
             SetOnUi(() =>
             {
                 foreach (var d in done) Downloads.Remove(d);
@@ -794,15 +905,17 @@ namespace BDM.Services
 
         private static string FormatHttpError(HttpStatusCode code) => code switch
         {
-            HttpStatusCode.Unauthorized => "HTTP 401 Unauthorized — login or cookies required.",
+            HttpStatusCode.Unauthorized => "HTTP 401 Unauthorized — enter Username/Password or cookies.",
             HttpStatusCode.Forbidden => "HTTP 403 Forbidden — server denied access (try Refresh Download Address).",
             HttpStatusCode.NotFound => "HTTP 404 Not Found — file does not exist at this URL.",
             HttpStatusCode.Gone => "HTTP 410 Gone — download link expired (use Refresh Download Address).",
             HttpStatusCode.TooManyRequests => "HTTP 429 Too Many Requests — server rate-limited downloads.",
+            HttpStatusCode.ProxyAuthenticationRequired => "HTTP 407 Proxy Authentication Required — check Proxy Username/Password in Options.",
             _ => $"HTTP {(int)code} {code}"
         };
 
-        private static HttpRequestMessage BuildRequest(HttpMethod method, string url, string? referrer, string? cookies, string? userAgent)
+        private static HttpRequestMessage BuildRequest(HttpMethod method, string url, string? referrer, string? cookies,
+            string? userAgent, string? authUsername = null, string? authPasswordPlain = null)
         {
             var req = new HttpRequestMessage(method, url);
             if (!string.IsNullOrWhiteSpace(referrer) && Uri.TryCreate(referrer, UriKind.Absolute, out var refUri))
@@ -811,6 +924,12 @@ namespace BDM.Services
                 req.Headers.TryAddWithoutValidation("Cookie", cookies);
             if (!string.IsNullOrWhiteSpace(userAgent))
                 req.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+            if (!string.IsNullOrWhiteSpace(authUsername))
+            {
+                var raw = $"{authUsername}:{authPasswordPlain ?? ""}";
+                var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(raw));
+                req.Headers.Authorization = new AuthenticationHeaderValue("Basic", b64);
+            }
             return req;
         }
 

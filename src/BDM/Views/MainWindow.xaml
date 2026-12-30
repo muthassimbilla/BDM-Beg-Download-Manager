@@ -1,11 +1,15 @@
 <Window x:Class="BDM.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BDM — Beg Download Manager 3.3.1" Height="620" Width="1080" MinHeight="480" MinWidth="860"
+        Title="BDM — Beg Download Manager 3.4.0" Height="640" Width="1140" MinHeight="480" MinWidth="900"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgWindow}"
         Foreground="{DynamicResource TextPrimary}"
         Icon="/Assets/icon.ico"
+        AllowDrop="True"
+        DragOver="Window_DragOver"
+        DragLeave="Window_DragLeave"
+        Drop="Window_Drop"
         Closing="Window_Closing">
     <Grid>
         <Grid.RowDefinitions>
@@ -37,6 +41,11 @@
                 <MenuItem Header="Stop All" Click="BtnStopAll_Click" />
                 <MenuItem Header="Refresh Download Address..." Click="BtnRefreshLink_Click" />
                 <Separator />
+                <MenuItem Header="Move to Top" Click="BtnMoveTop_Click" />
+                <MenuItem Header="Move Up" Click="BtnMoveUp_Click" />
+                <MenuItem Header="Move Down" Click="BtnMoveDown_Click" />
+                <MenuItem Header="Move to Bottom" Click="BtnMoveBottom_Click" />
+                <Separator />
                 <MenuItem Header="Delete All Completed" Click="BtnDeleteCompleted_Click" />
                 <MenuItem Header="Scheduler..." Click="BtnScheduler_Click" />
                 <MenuItem Header="Start Queue" Click="BtnStartQueue_Click" />
@@ -57,14 +66,14 @@
         <Border Grid.Row="1" Background="{DynamicResource BgToolbar}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="6,4">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,2,0">
-                    <TextBox x:Name="TxtSearch" Width="165" Height="26" Style="{StaticResource ModernTextBox}"
+                    <TextBox x:Name="TxtSearch" Width="155" Height="26" Style="{StaticResource ModernTextBox}"
                              ToolTip="Filter downloads by filename or URL..." TextChanged="TxtSearch_TextChanged" />
                     <Button Content="☀/🌙" ToolTip="Switch Light / Dark Mode" Click="BtnTheme_Click"
                             Style="{StaticResource GhostButton}" MinWidth="36" Height="26" Padding="6,2" Margin="4,0,0,0" />
                 </StackPanel>
 
                 <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <!-- Add URL (Green Plus Circle) -->
+                    <!-- Add URL -->
                     <Button Click="BtnAddUrl_Click" Style="{StaticResource IdmToolButton}">
                         <StackPanel HorizontalAlignment="Center">
                             <Grid Width="26" Height="26">
@@ -75,7 +84,7 @@
                         </StackPanel>
                     </Button>
 
-                    <!-- Resume (Green Play) -->
+                    <!-- Resume -->
                     <Button Click="BtnResume_Click" Style="{StaticResource IdmToolButton}">
                         <StackPanel HorizontalAlignment="Center">
                             <Grid Width="26" Height="26">
@@ -85,7 +94,7 @@
                         </StackPanel>
                     </Button>
 
-                    <!-- Stop (Red Square) -->
+                    <!-- Stop -->
                     <Button Click="BtnPause_Click" Style="{StaticResource IdmToolButton}">
                         <StackPanel HorizontalAlignment="Center">
                             <Grid Width="26" Height="26">
@@ -95,7 +104,7 @@
                         </StackPanel>
                     </Button>
 
-                    <!-- Stop All (Double Red Bars) -->
+                    <!-- Stop All -->
                     <Button Click="BtnStopAll_Click" Style="{StaticResource IdmToolButton}">
                         <StackPanel HorizontalAlignment="Center">
                             <Grid Width="26" Height="26">
@@ -106,7 +115,7 @@
                         </StackPanel>
                     </Button>
 
-                    <!-- Delete (Red X) -->
+                    <!-- Delete -->
                     <Button Click="BtnDelete_Click" Style="{StaticResource IdmToolButton}">
                         <StackPanel HorizontalAlignment="Center">
                             <Grid Width="26" Height="26">
@@ -129,7 +138,7 @@
 
                     <Border Width="1" Background="{DynamicResource BorderSubtle}" Margin="4,4" />
 
-                    <!-- Options (Blue Gear) -->
+                    <!-- Options -->
                     <Button Click="BtnSettings_Click" Style="{StaticResource IdmToolButton}">
                         <StackPanel HorizontalAlignment="Center">
                             <Grid Width="26" Height="26">
@@ -140,7 +149,7 @@
                         </StackPanel>
                     </Button>
 
-                    <!-- Scheduler (Clock) -->
+                    <!-- Scheduler -->
                     <Button Click="BtnScheduler_Click" Style="{StaticResource IdmToolButton}">
                         <StackPanel HorizontalAlignment="Center">
                             <Grid Width="26" Height="26">
@@ -173,6 +182,39 @@
                         </StackPanel>
                     </Button>
 
+                    <!-- Queue Reorder Toolbar Buttons -->
+                    <Border Width="1" Background="{DynamicResource BorderSubtle}" Margin="4,4" />
+
+                    <Button Click="BtnMoveTop_Click" Style="{StaticResource IdmToolButton}" MinWidth="44" ToolTip="Move selected download to top of queue">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="⤒" FontSize="17" FontWeight="Bold" Foreground="#2563EB" HorizontalAlignment="Center" LineHeight="24" />
+                            <TextBlock Text="Top" FontSize="10.5" Margin="0,2,0,0" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Click="BtnMoveUp_Click" Style="{StaticResource IdmToolButton}" MinWidth="44" ToolTip="Move selected download up in queue">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="▲" FontSize="15" Foreground="#2563EB" HorizontalAlignment="Center" LineHeight="24" />
+                            <TextBlock Text="Up" FontSize="10.5" Margin="0,2,0,0" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Click="BtnMoveDown_Click" Style="{StaticResource IdmToolButton}" MinWidth="44" ToolTip="Move selected download down in queue">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="▼" FontSize="15" Foreground="#2563EB" HorizontalAlignment="Center" LineHeight="24" />
+                            <TextBlock Text="Down" FontSize="10.5" Margin="0,2,0,0" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Click="BtnMoveBottom_Click" Style="{StaticResource IdmToolButton}" MinWidth="46" ToolTip="Move selected download to bottom of queue">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="⤓" FontSize="17" FontWeight="Bold" Foreground="#2563EB" HorizontalAlignment="Center" LineHeight="24" />
+                            <TextBlock Text="Bottom" FontSize="10.5" Margin="0,2,0,0" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Border Width="1" Background="{DynamicResource BorderSubtle}" Margin="4,4" />
+
                     <!-- Batch Grabber -->
                     <Button Click="BtnBatch_Click" Style="{StaticResource IdmToolButton}">
                         <StackPanel HorizontalAlignment="Center">
@@ -183,9 +225,7 @@
                         </StackPanel>
                     </Button>
 
-                    <Border Width="1" Background="{DynamicResource BorderSubtle}" Margin="4,4" />
-
-                    <!-- Video Engine (YouTube Red Play) -->
+                    <!-- Video Engine -->
                     <Button x:Name="BtnMediaTools" Click="BtnMediaTools_Click" Style="{StaticResource IdmToolButton}">
                         <StackPanel HorizontalAlignment="Center">
                             <Grid Width="26" Height="26">
@@ -245,10 +285,11 @@
 
             <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" Background="{DynamicResource BgToolbar}" />
 
-            <!-- Right Classic IDM Download Table -->
+            <!-- Right Classic IDM Download Table with Clickable Sort Headers -->
             <ListView x:Name="DownloadListView" Grid.Column="2" Background="{DynamicResource BgWindow}" BorderThickness="0"
                       Foreground="{DynamicResource TextPrimary}" SelectionMode="Single" FontSize="12"
                       AlternationCount="2"
+                      GridViewColumnHeader.Click="GridViewColumnHeader_Click"
                       MouseDoubleClick="DownloadListView_DoubleClick">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
@@ -277,20 +318,57 @@
                         <MenuItem Header="Refresh Download Address..." Click="BtnRefreshLink_Click" />
                         <MenuItem Header="Show Download Progress" Click="BtnDetails_Click" />
                         <Separator />
+                        <MenuItem Header="Move to Top" Click="BtnMoveTop_Click" />
+                        <MenuItem Header="Move Up" Click="BtnMoveUp_Click" />
+                        <MenuItem Header="Move Down" Click="BtnMoveDown_Click" />
+                        <MenuItem Header="Move to Bottom" Click="BtnMoveBottom_Click" />
+                        <Separator />
                         <MenuItem Header="Copy URL" Click="MenuCopyUrl_Click" />
                         <MenuItem Header="Remove..." Click="BtnDelete_Click" />
                     </ContextMenu>
                 </ListView.ContextMenu>
                 <ListView.View>
                     <GridView>
-                        <GridViewColumn Header="File Name" Width="250" DisplayMemberBinding="{Binding FileName}" />
-                        <GridViewColumn Header="Q" Width="44" DisplayMemberBinding="{Binding QueueColumnDisplay}" />
-                        <GridViewColumn Header="Size" Width="88" DisplayMemberBinding="{Binding SizeDisplay}" />
-                        <GridViewColumn Header="Status" Width="155" DisplayMemberBinding="{Binding StatusDisplay}" />
-                        <GridViewColumn Header="Time left" Width="85" DisplayMemberBinding="{Binding EtaDisplay}" />
-                        <GridViewColumn Header="Transfer rate" Width="95" DisplayMemberBinding="{Binding SpeedDisplay}" />
-                        <GridViewColumn Header="Last Try Date" Width="95" DisplayMemberBinding="{Binding LastTryDisplay}" />
-                        <GridViewColumn Header="Description" Width="125" DisplayMemberBinding="{Binding Description}" />
+                        <GridViewColumn Width="250" DisplayMemberBinding="{Binding FileName}">
+                            <GridViewColumn.Header>
+                                <GridViewColumnHeader Content="File Name" Tag="FileName" />
+                            </GridViewColumn.Header>
+                        </GridViewColumn>
+                        <GridViewColumn Width="48" DisplayMemberBinding="{Binding QueueColumnDisplay}">
+                            <GridViewColumn.Header>
+                                <GridViewColumnHeader Content="Q" Tag="QueueOrder" />
+                            </GridViewColumn.Header>
+                        </GridViewColumn>
+                        <GridViewColumn Width="88" DisplayMemberBinding="{Binding SizeDisplay}">
+                            <GridViewColumn.Header>
+                                <GridViewColumnHeader Content="Size" Tag="SizeSortKey" />
+                            </GridViewColumn.Header>
+                        </GridViewColumn>
+                        <GridViewColumn Width="155" DisplayMemberBinding="{Binding StatusDisplay}">
+                            <GridViewColumn.Header>
+                                <GridViewColumnHeader Content="Status" Tag="StatusDisplay" />
+                            </GridViewColumn.Header>
+                        </GridViewColumn>
+                        <GridViewColumn Width="85" DisplayMemberBinding="{Binding EtaDisplay}">
+                            <GridViewColumn.Header>
+                                <GridViewColumnHeader Content="Time left" Tag="EtaSortKey" />
+                            </GridViewColumn.Header>
+                        </GridViewColumn>
+                        <GridViewColumn Width="95" DisplayMemberBinding="{Binding SpeedDisplay}">
+                            <GridViewColumn.Header>
+                                <GridViewColumnHeader Content="Transfer rate" Tag="SpeedSortKey" />
+                            </GridViewColumn.Header>
+                        </GridViewColumn>
+                        <GridViewColumn Width="95" DisplayMemberBinding="{Binding LastTryDisplay}">
+                            <GridViewColumn.Header>
+                                <GridViewColumnHeader Content="Last Try Date" Tag="CreatedAt" />
+                            </GridViewColumn.Header>
+                        </GridViewColumn>
+                        <GridViewColumn Width="125" DisplayMemberBinding="{Binding Description}">
+                            <GridViewColumn.Header>
+                                <GridViewColumnHeader Content="Description" Tag="Description" />
+                            </GridViewColumn.Header>
+                        </GridViewColumn>
                     </GridView>
                 </ListView.View>
             </ListView>
@@ -302,6 +380,17 @@
                 <TextBlock x:Name="LblBridgeStatus" DockPanel.Dock="Right" Text="Browser Integration: Ready" FontSize="11" Foreground="{DynamicResource SuccessBrush}" />
                 <TextBlock x:Name="LblGlobalSpeed" Text="Ready" FontSize="11" Foreground="{DynamicResource TextSecondary}" />
             </DockPanel>
+        </Border>
+
+        <!-- Drag & Drop Visual Feedback Overlay -->
+        <Border x:Name="DropOverlay" Grid.RowSpan="4" Background="#CC0F172A" Visibility="Collapsed" IsHitTestVisible="False">
+            <Border BorderBrush="#60A5FA" BorderThickness="3" CornerRadius="10" Margin="28" Padding="24"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Background="#E61E293B">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="⬇ Drop URL(s) to Download with BDM" FontSize="20" FontWeight="Bold" Foreground="#F8FAFC" HorizontalAlignment="Center" />
+                    <TextBlock Text="Single link opens Download File Info • Multiple links open Batch Download" FontSize="12.5" Foreground="#CBD5E1" Margin="0,8,0,0" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
         </Border>
     </Grid>
 </Window>

@@ -14,7 +14,11 @@ namespace BDM.Services
         private readonly string _downloadsFile;
         private readonly string _settingsFile;
         private readonly object _fileLock = new();
-        private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
+        private static readonly JsonSerializerOptions JsonOpts = new()
+        {
+            WriteIndented = true,
+            PropertyNameCaseInsensitive = true
+        };
 
         public DownloadStore()
         {
@@ -33,7 +37,17 @@ namespace BDM.Services
                 try
                 {
                     if (File.Exists(_settingsFile))
-                        return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_settingsFile)) ?? new AppSettings();
+                    {
+                        var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_settingsFile), JsonOpts) ?? new AppSettings();
+                        // Normalize safe defaults for settings upgraded from v3.3.x
+                        if (string.IsNullOrWhiteSpace(loaded.DefaultCookiesBrowser)) loaded.DefaultCookiesBrowser = "None";
+                        if (string.IsNullOrWhiteSpace(loaded.DefaultSubtitleLanguages)) loaded.DefaultSubtitleLanguages = "en";
+                        if (string.IsNullOrWhiteSpace(loaded.ProxyType)) loaded.ProxyType = "None";
+                        if (loaded.ProxyPort <= 0 || loaded.ProxyPort > 65535) loaded.ProxyPort = 8080;
+                        loaded.DefaultSegments = Math.Clamp(loaded.DefaultSegments, 1, 16);
+                        loaded.MaxConcurrentDownloads = Math.Clamp(loaded.MaxConcurrentDownloads, 1, 10);
+                        return loaded;
+                    }
                 }
                 catch { }
                 return new AppSettings();
@@ -66,15 +80,31 @@ namespace BDM.Services
                 {
                     if (File.Exists(_downloadsFile))
                     {
-                        var items = JsonSerializer.Deserialize<List<DownloadItem>>(File.ReadAllText(_downloadsFile)) ?? new List<DownloadItem>();
-                        foreach (var item in items)
+                        var items = JsonSerializer.Deserialize<List<DownloadItem>>(File.ReadAllText(_downloadsFile), JsonOpts) ?? new List<DownloadItem>();
+                        bool needsQueueMigration = items.Any(i => i.QueueOrder <= 0);
+
+                        for (int idx = 0; idx < items.Count; idx++)
                         {
+                            var item = items[idx];
                             if (item.Status is DownloadStatus.Downloading or DownloadStatus.Connecting or DownloadStatus.Merging)
                                 item.Status = DownloadStatus.Paused;
+
+                            // Safe defaults for v3.3.x downloads.json items
+                            if (string.IsNullOrWhiteSpace(item.CookiesBrowser)) item.CookiesBrowser = "None";
+                            if (string.IsNullOrWhiteSpace(item.SubtitleLanguages)) item.SubtitleLanguages = "en";
+                            if (needsQueueMigration && item.QueueOrder <= 0)
+                                item.QueueOrder = idx + 1;
+
                             // Ensure raw atomic counters match persisted Downloaded offsets
                             foreach (var seg in item.Segments)
                                 seg.Downloaded = seg.Downloaded;
                         }
+
+                        // Order by persisted QueueOrder ascending and normalize 1..N
+                        items = items.OrderBy(i => i.QueueOrder).ToList();
+                        for (int idx = 0; idx < items.Count; idx++)
+                            items[idx].QueueOrder = idx + 1;
+
                         return items;
                     }
                 }

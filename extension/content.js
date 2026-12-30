@@ -74,16 +74,39 @@
     return null;
   }
 
+  function collectPageLinks() {
+    const fileExtRe = /\.(zip|rar|7z|tar|gz|xz|bz2|exe|msi|iso|dmg|apk|mp4|mkv|avi|mov|webm|mp3|flac|wav|m4a|ogg|pdf|doc|docx|xls|xlsx|ppt|pptx|epub|jpg|jpeg|png|webp|gif|bin)(\?|#|$)/i;
+    const allSet = new Set();
+    const fileSet = new Set();
+
+    document.querySelectorAll("a[href], video[src], audio[src], source[src]").forEach((el) => {
+      const raw = el.href || el.src || "";
+      if (!/^https?:\/\//i.test(raw)) return;
+      const clean = raw.split("#")[0];
+      allSet.add(clean);
+      if (fileExtRe.test(clean) || el.tagName === "VIDEO" || el.tagName === "AUDIO" || el.tagName === "SOURCE") {
+        fileSet.add(clean);
+      }
+    });
+
+    // Prefer direct downloadable file/media links if found; otherwise return all unique page links
+    const chosen = fileSet.size > 0 ? Array.from(fileSet) : Array.from(allSet);
+    return chosen.slice(0, 300);
+  }
+
   function refreshVisibility() {
     const hasVideo = document.querySelectorAll("video").length > 0 || mediaStreams.length > 0 || isVideoPlatform();
     const bar = createFloatingButton();
     bar.style.display = hasVideo ? "block" : "none";
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === "MEDIA_UPDATED") {
       mediaStreams = msg.items || [];
       refreshVisibility();
+    } else if (msg.type === "COLLECT_PAGE_LINKS") {
+      sendResponse({ urls: collectPageLinks() });
+      return true;
     }
   });
 

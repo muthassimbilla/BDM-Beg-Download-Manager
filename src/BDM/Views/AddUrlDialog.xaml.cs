@@ -14,6 +14,7 @@ namespace BDM.Views
     {
         private readonly DownloadEngine _engine;
         private readonly AppSettings _settings;
+        private readonly MediaEngine _media;
         private readonly string? _referrer;
         private readonly string? _cookies;
         private readonly string? _userAgent;
@@ -21,17 +22,25 @@ namespace BDM.Views
         private bool _updatingPath = false;
 
         public DownloadItem? CreatedItem { get; private set; }
+        public int AddedPlaylistCount { get; private set; }
         public bool StartImmediately { get; private set; }
 
-        public AddUrlDialog(DownloadEngine engine, AppSettings settings, string? prefillUrl = null,
+        public AddUrlDialog(DownloadEngine engine, AppSettings settings, MediaEngine media, string? prefillUrl = null,
             string? suggestedFileName = null, string? referrer = null, string? cookies = null, string? userAgent = null)
         {
             InitializeComponent();
             _engine = engine;
             _settings = settings;
+            _media = media;
             _referrer = referrer;
             _cookies = cookies;
             _userAgent = userAgent;
+
+            // Pre-populate media defaults from Options
+            SelectComboByTag(CmbCookiesBrowser, _settings.DefaultCookiesBrowser);
+            ChkSubtitles.IsChecked = _settings.DefaultDownloadSubtitles;
+            CmbSubLang.Text = string.IsNullOrWhiteSpace(_settings.DefaultSubtitleLanguages) ? "en" : _settings.DefaultSubtitleLanguages;
+            CmbSubLang.IsEnabled = ChkSubtitles.IsChecked == true;
 
             string initialUrl = prefillUrl ?? "";
             if (string.IsNullOrWhiteSpace(initialUrl))
@@ -56,7 +65,7 @@ namespace BDM.Views
             string cat = isMedia ? "Videos" : DownloadItem.DetectCategory(fileName);
             SelectCategory(cat);
             UpdateSaveAsPath(cat, isMedia ? "video.mp4" : fileName);
-            ToggleMediaUi(isMedia);
+            ToggleMediaUi(isMedia, initialUrl);
 
             Loaded += (_, _) =>
             {
@@ -64,6 +73,19 @@ namespace BDM.Views
                     StartBackgroundProbe(TxtUrl.Text.Trim());
             };
             Closed += (_, _) => _probeCts?.Cancel();
+        }
+
+        private static void SelectComboByTag(ComboBox combo, string? tag)
+        {
+            foreach (ComboBoxItem item in combo.Items)
+            {
+                if (string.Equals(item.Tag?.ToString(), tag, StringComparison.OrdinalIgnoreCase))
+                {
+                    combo.SelectedItem = item;
+                    return;
+                }
+            }
+            combo.SelectedIndex = 0;
         }
 
         private void SelectCategory(string category)
@@ -85,14 +107,27 @@ namespace BDM.Views
         private string GetSelectedQuality()
             => (CmbQuality.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "best";
 
-        private void ToggleMediaUi(bool isMedia)
+        private string GetSelectedCookiesBrowser()
+            => (CmbCookiesBrowser.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "None";
+
+        private void ChkSubtitles_Changed(object sender, RoutedEventArgs e)
         {
-            var vis = isMedia ? Visibility.Visible : Visibility.Collapsed;
-            LblQuality.Visibility = vis;
-            CmbQuality.Visibility = vis;
+            if (CmbSubLang != null)
+                CmbSubLang.IsEnabled = ChkSubtitles.IsChecked == true;
+        }
+
+        private void ToggleMediaUi(bool isMedia, string url)
+        {
+            MediaOptionsPanel.Visibility = isMedia ? Visibility.Visible : Visibility.Collapsed;
+            DirectAuthPanel.Visibility = isMedia ? Visibility.Collapsed : Visibility.Visible;
+
+            bool isPlaylist = isMedia && MediaEngine.IsPlaylistUrl(url);
+            PlaylistPanel.Visibility = isPlaylist ? Visibility.Visible : Visibility.Collapsed;
+            if (!isPlaylist) RdoSingleVideo.IsChecked = true;
+
             if (isMedia)
             {
-                LblFileType.Text = "Online Video";
+                LblFileType.Text = isPlaylist ? "Video / Playlist" : "Online Video";
                 LblFileSize.Text = "YouTube / Media";
                 LblResumeInfo.Text = "yt-dlp + FFmpeg";
             }
@@ -119,7 +154,7 @@ namespace BDM.Views
             var url = TxtUrl.Text.Trim();
             if (!Uri.TryCreate(url, UriKind.Absolute, out _)) return;
             bool isMedia = MediaEngine.IsMediaPlatformOrStream(url);
-            ToggleMediaUi(isMedia);
+            ToggleMediaUi(isMedia, url);
             if (isMedia)
             {
                 SelectCategory(GetSelectedQuality() == "mp3" ? "Audio" : "Videos");
@@ -132,7 +167,7 @@ namespace BDM.Views
         {
             if (MediaEngine.IsMediaPlatformOrStream(url))
             {
-                ToggleMediaUi(true);
+                ToggleMediaUi(true, url);
                 return;
             }
 
@@ -147,7 +182,8 @@ namespace BDM.Views
             try
             {
                 await Task.Delay(350, ct);
-                var probe = await _engine.ProbeUrlAsync(url, _referrer, _cookies, _userAgent, ct);
+                var probe = await _engine.ProbeUrlAsync(url, _referrer, _cookies, _userAgent,
+                    TxtAuthUser.Text.Trim(), PwdAuthPass.Password, ct);
                 if (ct.IsCancellationRequested) return;
 
                 if (!string.IsNullOrWhiteSpace(probe.ErrorMessage))
@@ -196,7 +232,7 @@ namespace BDM.Views
                 TxtSaveAs.Text = dlg.FileName;
         }
 
-        private void Create(bool startNow)
+        private async Task CreateAsync(bool startNow)
         {
             var url = TxtUrl.Text.Trim();
             if (!Uri.TryCreate(url, UriKind.Absolute, out _))
@@ -210,6 +246,89 @@ namespace BDM.Views
             string? fileName = Path.GetFileName(saveAs);
             string category = GetSelectedCategory();
             string quality = GetSelectedQuality();
+            string cookiesBrowser = GetSelectedCookiesBrowser();
+            bool downloadSubs = ChkSubtitles.IsChecked == true;
+            string subLangs = string.IsNullOrWhiteSpace(CmbSubLang.Text) ? "en" : CmbSubLang.Text.Trim();
+            string description = TxtDescription.Text.Trim();
+
+            bool isWholePlaylist = PlaylistPanel.Visibility == Visibility.Visible && RdoWholePlaylist.IsChecked == true;
+
+            if (isWholePlaylist)
+            {
+                BtnStart.IsEnabled = false;
+                BtnQueue.IsEnabled = false;
+                LblFileSize.Text = "Fetching playlist...";
+                LblResumeInfo.Text = "Enumerating entries via yt-dlp";
+
+                try
+                {
+                    const int maxPlaylistEntries = 500;
+                    var entries = await _media.EnumeratePlaylistAsync(url, _settings, cookiesBrowser, maxPlaylistEntries);
+                    if (entries.Count == 0)
+                    {
+                        MessageBox.Show("No videos were found in this playlist.", "Playlist Empty", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        BtnStart.IsEnabled = true;
+                        BtnQueue.IsEnabled = true;
+                        LblFileSize.Text = "YouTube / Media";
+                        return;
+                    }
+
+                    string capNote = entries.Count >= maxPlaylistEntries
+                        ? $" (capped at first {maxPlaylistEntries} entries)"
+                        : "";
+                    var confirm = MessageBox.Show(
+                        $"Found {entries.Count} videos in this playlist{capNote}.\n\nAdd all {entries.Count} videos as individual items to the queue?",
+                        "Whole Playlist Download",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question);
+
+                    if (confirm != MessageBoxResult.Yes)
+                    {
+                        BtnStart.IsEnabled = true;
+                        BtnQueue.IsEnabled = true;
+                        LblFileSize.Text = "YouTube / Media";
+                        return;
+                    }
+
+                    string ext = string.Equals(quality, "mp3", StringComparison.OrdinalIgnoreCase) ? ".mp3" : ".mp4";
+                    foreach (var entry in entries)
+                    {
+                        _engine.AddDownload(
+                            url: entry.Url,
+                            customFileName: entry.Title + ext,
+                            customFolder: folder,
+                            segments: _settings.DefaultSegments,
+                            referrer: url,
+                            cookies: _cookies,
+                            userAgent: _userAgent,
+                            startImmediately: false,
+                            customCategory: category,
+                            description: string.IsNullOrWhiteSpace(description) ? "Playlist item" : description,
+                            mediaQuality: quality,
+                            cookiesBrowser: cookiesBrowser,
+                            downloadSubtitles: downloadSubs,
+                            subtitleLanguages: subLangs);
+                    }
+
+                    AddedPlaylistCount = entries.Count;
+                    if (startNow)
+                        _engine.TryStartNextQueued();
+
+                    MessageBox.Show($"Added {entries.Count} videos from the playlist to the queue.", "Playlist Added", MessageBoxButton.OK, MessageBoxImage.Information);
+                    DialogResult = true;
+                    Close();
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Failed to read playlist: {ex.Message}", "Playlist Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    BtnStart.IsEnabled = true;
+                    BtnQueue.IsEnabled = true;
+                    LblFileSize.Text = "Error";
+                    LblResumeInfo.Text = ex.Message;
+                    return;
+                }
+            }
 
             CreatedItem = _engine.AddDownload(
                 url: url,
@@ -221,16 +340,21 @@ namespace BDM.Views
                 userAgent: _userAgent,
                 startImmediately: startNow,
                 customCategory: category,
-                description: TxtDescription.Text.Trim(),
-                mediaQuality: quality);
+                description: description,
+                mediaQuality: quality,
+                cookiesBrowser: cookiesBrowser,
+                downloadSubtitles: downloadSubs,
+                subtitleLanguages: subLangs,
+                authUsername: TxtAuthUser.Text.Trim(),
+                authPasswordPlain: PwdAuthPass.Password);
 
             StartImmediately = startNow;
             DialogResult = true;
             Close();
         }
 
-        private void BtnStart_Click(object sender, RoutedEventArgs e) => Create(true);
-        private void BtnQueue_Click(object sender, RoutedEventArgs e) => Create(false);
+        private async void BtnStart_Click(object sender, RoutedEventArgs e) => await CreateAsync(true);
+        private async void BtnQueue_Click(object sender, RoutedEventArgs e) => await CreateAsync(false);
         private void BtnCancel_Click(object sender, RoutedEventArgs e) => Close();
     }
 }

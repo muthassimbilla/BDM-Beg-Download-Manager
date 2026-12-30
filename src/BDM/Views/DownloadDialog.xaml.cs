@@ -53,6 +53,29 @@ namespace BDM.Views
                     }
                 }
             }
+            else if (_item.Status == DownloadStatus.Error)
+            {
+                Title = $"Error - {_item.FileName}";
+                BtnPauseResume.Visibility = Visibility.Visible;
+                BtnPauseResume.Content = "Retry";
+                BtnOpenFile.Visibility = Visibility.Collapsed;
+                bool hasPartialOrDir = File.Exists(_item.SavePath + ".bdm") ||
+                                       File.Exists(_item.SavePath) ||
+                                       Directory.Exists(Path.GetDirectoryName(_item.SavePath));
+                BtnOpenFolder.Visibility = hasPartialOrDir ? Visibility.Visible : Visibility.Collapsed;
+                BtnCancelClose.Content = "Close";
+            }
+            else if (_item.Status == DownloadStatus.Paused)
+            {
+                Title = _item.ProgressPercent > 0
+                    ? $"Paused ({_item.ProgressPercent:F1}%) - {_item.FileName}"
+                    : $"Paused - {_item.FileName}";
+                BtnPauseResume.Visibility = Visibility.Visible;
+                BtnPauseResume.Content = "Resume";
+                BtnOpenFile.Visibility = Visibility.Collapsed;
+                BtnOpenFolder.Visibility = File.Exists(_item.SavePath + ".bdm") ? Visibility.Visible : Visibility.Collapsed;
+                BtnCancelClose.Content = "Close";
+            }
             else
             {
                 Title = _item.ProgressPercent > 0
@@ -60,9 +83,10 @@ namespace BDM.Views
                     : $"{_item.FileName} - BDM";
 
                 BtnPauseResume.Visibility = Visibility.Visible;
-                BtnPauseResume.Content = _item.Status is DownloadStatus.Downloading or DownloadStatus.Connecting or DownloadStatus.Merging
-                    ? "Pause"
-                    : "Resume";
+                BtnPauseResume.Content = "Pause";
+                BtnOpenFile.Visibility = Visibility.Collapsed;
+                BtnOpenFolder.Visibility = Visibility.Collapsed;
+                BtnCancelClose.Content = "Cancel";
             }
         }
 
@@ -91,6 +115,8 @@ namespace BDM.Views
         {
             if (File.Exists(_item.SavePath))
                 Process.Start("explorer.exe", $"/select,\"{_item.SavePath}\"");
+            else if (File.Exists(_item.SavePath + ".bdm"))
+                Process.Start("explorer.exe", $"/select,\"{_item.SavePath}.bdm\"");
             else if (Directory.Exists(Path.GetDirectoryName(_item.SavePath)))
                 Process.Start(new ProcessStartInfo(Path.GetDirectoryName(_item.SavePath)!) { UseShellExecute = true });
         }
